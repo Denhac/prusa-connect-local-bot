@@ -117,3 +117,46 @@ func TestRenderManyFields(t *testing.T) {
 		t.Errorf("12 fields drew %d sections, want 2 (Slack takes at most 10 a section)", n)
 	}
 }
+
+func TestRenderByline(t *testing.T) {
+	golden(t, "started", domain.Message{
+		Lines:  []string{"▶ MK4S-1 started bracket.bgcode", "About 2 h 10 min to go."},
+		Byline: &domain.Byline{Text: "Started by", Who: domain.Person{Chat: "U0EXAMPLE1", Name: "example.user"}},
+	})
+}
+
+// TestRenderBylineEscapes draws a mention only of a Slack user id. A name, or
+// anything else in the chat field, is escaped text.
+func TestRenderBylineEscapes(t *testing.T) {
+	for _, tc := range []struct {
+		who  domain.Person
+		want string
+	}{
+		{domain.Person{Chat: "U0EXAMPLE1"}, "Started by <@U0EXAMPLE1>"},
+		{domain.Person{Name: "<!channel>"}, "Started by &lt;!channel&gt;"},
+		{domain.Person{Chat: "U1>|<!here", Name: "a&b"}, "Started by a&amp;b"},
+	} {
+		blocks := Render(domain.Message{Byline: &domain.Byline{Text: "Started by", Who: tc.who}})
+
+		encoded, err := json.Marshal(blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got []struct {
+			Type     string `json:"type"`
+			Elements []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"elements"`
+		}
+		if err := json.Unmarshal(encoded, &got); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(got) != 1 || got[0].Type != "context" || len(got[0].Elements) != 1 ||
+			got[0].Elements[0].Type != "mrkdwn" || got[0].Elements[0].Text != tc.want {
+			t.Errorf("%+v drew %s, want a context block saying %q", tc.who, encoded, tc.want)
+		}
+	}
+}

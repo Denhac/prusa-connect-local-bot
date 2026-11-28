@@ -309,33 +309,9 @@ func (r *Runner) interact(ctx context.Context, api *slack.Client, cb slack.Inter
 		api: api, http: r.http, responseURL: cb.ResponseURL, trigger: cb.TriggerID, user: cb.User.ID, replace: true,
 		gate: g, log: r.log,
 	}
-	it := domain.Interaction{User: cb.User.ID}
-
-	switch cb.Type {
-	case slack.InteractionTypeBlockActions:
-		if len(cb.ActionCallback.BlockActions) == 0 {
-			return
-		}
-
-		it.Action, it.Value = cb.ActionCallback.BlockActions[0].ActionID, cb.ActionCallback.BlockActions[0].Value
-	case slack.InteractionTypeViewSubmission:
-		it.Callback, it.Meta, it.ModalID = cb.View.CallbackID, cb.View.PrivateMetadata, cb.View.ID
-		it.Inputs, it.Picked = map[string]string{}, map[string][]string{}
-
-		if cb.View.State != nil {
-			for _, actions := range cb.View.State.Values {
-				for id, action := range actions {
-					switch action.Type {
-					case slack.ActionType(slack.METCheckboxGroups), slack.ActionType(slack.MultiOptTypeStatic):
-						for _, o := range action.SelectedOptions {
-							it.Picked[id] = append(it.Picked[id], o.Value)
-						}
-					default:
-						it.Inputs[id] = action.Value
-					}
-				}
-			}
-		}
+	it, ok := interactionOf(cb)
+	if !ok {
+		return
 	}
 
 	r.work(ctx, u, func(ctx context.Context) {
@@ -420,4 +396,48 @@ func (r *Runner) respond(ctx context.Context, url string, m domain.Message) {
 	if err := slack.PostWebhookCustomHTTPContext(ctx, url, r.http, msg); err != nil {
 		r.log.Warn("could not answer a command", "error", err)
 	}
+}
+
+// interactionOf reads a click or a window's submit. It is false for a click
+// that names no action.
+func interactionOf(cb slack.InteractionCallback) (domain.Interaction, bool) {
+	it := domain.Interaction{User: cb.User.ID}
+
+	switch cb.Type {
+	case slack.InteractionTypeBlockActions:
+		if len(cb.ActionCallback.BlockActions) == 0 {
+			return it, false
+		}
+
+		it.Action, it.Value = cb.ActionCallback.BlockActions[0].ActionID, cb.ActionCallback.BlockActions[0].Value
+		it.ModalID = cb.View.ID // a button in a window, which then answers there
+	case slack.InteractionTypeViewSubmission:
+		it.Callback, it.Meta, it.ModalID = cb.View.CallbackID, cb.View.PrivateMetadata, cb.View.ID
+		it.Inputs, it.Picked = map[string]string{}, map[string][]string{}
+
+		if cb.View.State != nil {
+			for _, actions := range cb.View.State.Values {
+				for id, action := range actions {
+					switch action.Type {
+					case slack.ActionType(slack.METCheckboxGroups), slack.ActionType(slack.MultiOptTypeStatic):
+						for _, o := range action.SelectedOptions {
+							it.Picked[id] = append(it.Picked[id], o.Value)
+						}
+					case slack.ActionType(slack.METRadioButtons), slack.ActionType(slack.OptTypeStatic):
+						if action.SelectedOption.Value != "" {
+							it.Picked[id] = []string{action.SelectedOption.Value}
+						}
+					case slack.ActionType(slack.OptTypeUser):
+						if action.SelectedUser != "" {
+							it.Picked[id] = []string{action.SelectedUser}
+						}
+					default:
+						it.Inputs[id] = action.Value
+					}
+				}
+			}
+		}
+	}
+
+	return it, true
 }

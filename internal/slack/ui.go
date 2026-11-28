@@ -119,16 +119,17 @@ func (u ui) DM(ctx context.Context, m domain.Message) error {
 	return nil
 }
 
-// modalView draws a window. Its blocks are drawn like a message's, and its
-// input, if any, becomes an input block whose block and action ids are the
-// input's id.
+// modalView draws a window. Its blocks are drawn like a message's, and each
+// input becomes an input block whose block and action ids are the input's id.
 func modalView(m domain.Modal) slack.ModalViewRequest {
 	title := m.Title
 	if r := []rune(title); len(r) > maxTitle {
 		title = string(r[:maxTitle])
 	}
 
-	blocks := Render(domain.Message{Lines: m.Lines, Fields: m.Fields, Link: m.Link})
+	blocks := Render(domain.Message{
+		Lines: m.Lines, Fields: m.Fields, Link: m.Link, Groups: m.Groups, Buttons: m.Buttons,
+	})
 
 	for _, in := range m.Inputs {
 		var hint *slack.TextBlockObject
@@ -141,6 +142,10 @@ func modalView(m domain.Modal) slack.ModalViewRequest {
 		blocks = append(blocks, block)
 	}
 
+	if m.Footer != "" {
+		blocks = append(blocks, slack.NewContextBlock("", plain(m.Footer)))
+	}
+
 	view := slack.ModalViewRequest{
 		Type:            slack.VTModal,
 		Title:           plain(title),
@@ -150,24 +155,28 @@ func modalView(m domain.Modal) slack.ModalViewRequest {
 		PrivateMetadata: m.Meta,
 	}
 
-	if m.Callback != "" {
+	if m.Callback != "" && m.Submit != "" {
 		view.Submit = plain(m.Submit)
 	}
 
 	return view
 }
 
-// Slack's limits on choices: checkboxes take at most 10, a menu 100, and an
-// option's text and description 75 characters each.
+// Slack's limits on choices: checkboxes and radio buttons take at most 10, a
+// menu 100, and an option's text and description 75 characters each.
 const (
 	maxCheckboxes  = 10
 	maxMenuOptions = 100
 	maxOptionText  = 75
 )
 
-// inputElement is a field's element: a line of text, checkboxes, or for more
-// choices than checkboxes take, a menu that picks several.
+// inputElement is a field's element: a line of text, a person to pick,
+// checkboxes or radio buttons, or for more choices than those take, a menu.
 func inputElement(in domain.Input) slack.BlockElement {
+	if in.Person {
+		return slack.NewOptionsSelectBlockElement(slack.OptTypeUser, plain("Pick someone"), in.ID)
+	}
+
 	if len(in.Choices) == 0 {
 		element := slack.NewPlainTextInputBlockElement(nil, in.ID)
 		element.InitialValue = in.Initial
@@ -191,7 +200,12 @@ func inputElement(in domain.Input) slack.BlockElement {
 		options = append(options, slack.NewOptionBlockObject(c.Value, plain(cut(c.Label, maxOptionText)), detail))
 	}
 
-	if len(in.Choices) <= maxCheckboxes {
+	switch {
+	case in.One && len(in.Choices) <= maxCheckboxes:
+		return slack.NewRadioButtonsBlockElement(in.ID, options...)
+	case in.One:
+		return slack.NewOptionsSelectBlockElement(slack.OptTypeStatic, plain("Pick one"), in.ID, options...)
+	case len(in.Choices) <= maxCheckboxes:
 		return slack.NewCheckboxGroupsBlockElement(in.ID, options...)
 	}
 

@@ -11,7 +11,7 @@
     "type": "section",
     "text": {
       "type": "plain_text",
-      "text": "Type /prusaconnect and a command. Only you see the answers, unless a command says it posts.",
+      "text": "Type /prusaconnect alone for a menu, or /prusaconnect and a command. Only you see the answers, unless a command says it posts.",
       "emoji": false
     }
   },

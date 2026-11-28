@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -33,7 +34,16 @@ func (c *chatLog) add(format string, args ...any) string {
 }
 
 func (c *chatLog) Post(_ context.Context, channel string, m domain.Message) (string, error) {
-	return c.add("post %s: %s", channel, m.Plain()), nil
+	return c.add("post %s: %s%s", channel, m.Plain(), byline(m)), nil
+}
+
+// byline is how the log shows a message's byline.
+func byline(m domain.Message) string {
+	if m.Byline == nil {
+		return ""
+	}
+
+	return " [" + m.Byline.Text + " " + m.Byline.Who.Chat + "]"
 }
 
 func (c *chatLog) Reply(_ context.Context, channel, thread string, m domain.Message) (string, error) {
@@ -41,7 +51,7 @@ func (c *chatLog) Reply(_ context.Context, channel, thread string, m domain.Mess
 }
 
 func (c *chatLog) Update(_ context.Context, channel, id string, m domain.Message) error {
-	c.add("update %s/%s: %s", channel, id, m.Plain())
+	c.add("update %s/%s: %s%s", channel, id, m.Plain(), byline(m))
 
 	return nil
 }
@@ -213,5 +223,48 @@ func TestTheLoopSparesTheCard(t *testing.T) {
 
 	if writes().Equal(old) {
 		t.Error("the heartbeat was not written after flushEvery")
+	}
+}
+
+// starterOf names the person who sent c1, and fails for anything else.
+type starterOf struct{}
+
+func (starterOf) StartedBy(_ context.Context, command string) (*domain.Person, error) {
+	if command == "c1" {
+		return &domain.Person{Chat: "U1", Name: "example"}, nil
+	}
+
+	return nil, errors.New("the server answered 500")
+}
+
+// TestTheLoopNamesWhoStartedAPrint asks who sent the instruction a start
+// carries, and posts the start without a name when nobody can say.
+func TestTheLoopNamesWhoStartedAPrint(t *testing.T) {
+	chat := &chatLog{}
+	l := loopOver(t, t.TempDir(), printing{}, chat)
+	l.starters = starterOf{}
+	ctx := context.Background()
+
+	l.rebuild(ctx)
+
+	first := domain.Job{ID: "j1", File: "bracket.bgcode", Started: at, CommandID: "c1"}
+	ended := first
+	ended.Outcome, ended.Ended, ended.CommandID = domain.OutcomeFinished, at.Add(time.Hour), ""
+
+	l.apply(ctx, []domain.Event{{Kind: domain.EventJobStarted, Device: "a", Job: first, At: at}})
+	l.apply(ctx, []domain.Event{{Kind: domain.EventJobSettled, Device: "a", Job: ended, At: at.Add(time.Hour)}})
+	l.apply(ctx, []domain.Event{
+		{Kind: domain.EventJobStarted, Device: "a", Job: domain.Job{ID: "j2", File: "hook.bgcode", Started: at, CommandID: "c2"}, At: at},
+		{Kind: domain.EventJobStarted, Device: "a", Job: domain.Job{ID: "j3", File: "clip.bgcode", Started: at}, At: at},
+	})
+
+	want := "post C0BOTS: ▶ MK4S-1 started bracket.bgcode [Started by U1]\n" +
+		"reply C0BOTS/ts1: ✅ Finished in 1 h 00 min\n" +
+		"upload C0BOTS/ts1\n" +
+		"update C0BOTS/ts1: ✅ MK4S-1 finished bracket.bgcode [Started by U1]\n" +
+		"post C0BOTS: ▶ MK4S-1 started hook.bgcode\n" +
+		"post C0BOTS: ▶ MK4S-1 started clip.bgcode"
+	if got := chat.String(); got != want {
+		t.Errorf("posted\n%s\nwant\n%s", got, want)
 	}
 }

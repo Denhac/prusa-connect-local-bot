@@ -27,6 +27,21 @@ type Message struct {
 	// Groups are headed lists, each item drawn as code and a line of text.
 	// Help uses them.
 	Groups []Group
+	// Byline names a person after the lines, such as who started a print.
+	Byline *Byline
+}
+
+// Byline is a few words and a person, such as "Started by" and who.
+type Byline struct {
+	Text string
+	Who  Person
+}
+
+// Person is someone a message names: Chat is their chat user, drawn as a
+// mention, and Name what to show when there is none.
+type Person struct {
+	Chat string `json:"chat,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // Group is a heading and its items.

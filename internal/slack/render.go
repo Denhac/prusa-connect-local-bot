@@ -4,6 +4,7 @@
 package slack
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/slack-go/slack"
@@ -17,8 +18,9 @@ const fieldsPerSection = 10
 // Render draws a message as Block Kit blocks.
 //
 // Lines and the footer are plain_text, so nothing in them is read as markup.
-// Field labels and group headings are bold, and group items are code, which
-// needs mrkdwn; everything in mrkdwn is escaped.
+// Field labels and group headings are bold, group items are code, and a
+// byline mentions a person, which needs mrkdwn; everything in mrkdwn is
+// escaped but that mention.
 func Render(m domain.Message) []slack.Block {
 	var blocks []slack.Block
 
@@ -76,11 +78,28 @@ func Render(m domain.Message) []slack.Block {
 		blocks = append(blocks, slack.NewActionBlock("", elements...))
 	}
 
+	if m.Byline != nil {
+		blocks = append(blocks, slack.NewContextBlock("",
+			slack.NewTextBlockObject(slack.MarkdownType, escape(m.Byline.Text)+" "+person(m.Byline.Who), false, false)))
+	}
+
 	if m.Footer != "" {
 		blocks = append(blocks, slack.NewContextBlock("", plain(m.Footer)))
 	}
 
 	return blocks
+}
+
+// userID is the shape of a Slack user id, the only thing drawn as a mention.
+var userID = regexp.MustCompile(`^[UW][A-Z0-9]{2,}$`)
+
+// person is a mention of the chat user, or the name as text.
+func person(who domain.Person) string {
+	if userID.MatchString(who.Chat) {
+		return "<@" + who.Chat + ">"
+	}
+
+	return escape(who.Name)
 }
 
 func plain(text string) *slack.TextBlockObject {

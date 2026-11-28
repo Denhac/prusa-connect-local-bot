@@ -39,7 +39,7 @@ them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 | type | read |
 |---|---|
 | every device event | the printer is the envelope's `subject`, `device:<id>` (`event.ParseOrigin`). The payloads also carry `device_id`, except the job events |
-| `device.job.started` | `event.JobStarted`: `job_id`, `display_name`, `path`, `started` |
+| `device.job.started` | `event.JobStarted`: `job_id`, `display_name`, `path`, `command_id`, `started`. `command_id` is the instruction that started the print, absent for one started at the printer's screen |
 | `device.job.settled` | `event.JobSettled`: as above, plus `ended`, `outcome` (finished, failed, cancelled, unknown), `time_printing_s` and `filament_used_mm` with their `_known` flags |
 | `device.issues.changed` | `issues` (`reason`, `severity`, `detail`) and `dialog` (`title`, `text`, `buttons`), the whole list each time |
 | `device.state.changed` | `event.StateChanged`: `to` |
@@ -72,6 +72,7 @@ them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 | `PUT /api/v1/auth/accounts/{id}/role` | `{role}`: `operator` or `viewer`, and `admin` only from `MakeAdmin` on an account that is an operator now (0.5.0). 204. It takes a sign-in and `configure_resource` on `auth`, and refuses taking admin from the last admin |
 | `DELETE /api/v1/auth/accounts/{id}` | 204; 404 is taken as already gone. Only the sweep deletes, after `delete_after` lapsed |
 | `GET /api/v1/grants/subject/user:{id}/direct` | `{subject, items[]}`, each item `{object, relation, subject}`: the grants written on single printers for one account, on the printers the caller administers. An org role is not among them. The sweep only logs them |
+| `GET /api/v1/commands/{id}` | the record of one instruction: `verb`, `status`, and for a caller holding `view_audit` on the printer (an admin) `auth_type` and `auth_id`. A person is `auth_type` `user` with `auth_id` the account's `id` (its subject is `user:<id>`). 404 for an unknown id, 501 with no history provider. The start post's byline reads it |
 | `/settings/account` (web app) | the page where a person changes their own password, with the current one. The password window links to it under `public_url` |
 | `POST /api/v1/server/backups`, `GET /api/v1/server/backups` | the server's own backups, for `/prusaconnect backup`. 201 is the manifest: `id`, `created_at`, `files[]` with `size`. 404 while `core.upgrade.enabled` is off. In beta.2 an id looks like `20261126T163543Z-0.1.0-beta.2-to-unknown`, not the docs' `backup-…` |
 | `prusa-connect backup create -config <file> -json` (CLI) | the same backup, run as the server's user in its working directory by `deploy.sh backup`. Backups live in `<overlay dir>/upgrade/backups/<id>/`: `manifest.json`, `sqlite/*.db`, and `files/<source>/…`, such as `files/module-data/slack-bot/state.json`. The last 5 are kept (`core.upgrade.backup_retention`) |

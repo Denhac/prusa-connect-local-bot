@@ -1,0 +1,19 @@
+[
+  {
+    "type": "section",
+    "text": {
+      "type": "plain_text",
+      "text": "▶ MK4S-1 started bracket.bgcode\nAbout 2 h 10 min to go.",
+      "emoji": false
+    }
+  },
+  {
+    "type": "context",
+    "elements": [
+      {
+        "type": "mrkdwn",
+        "text": "Started by \u003c@U0EXAMPLE1\u003e"
+      }
+    ]
+  }
+]

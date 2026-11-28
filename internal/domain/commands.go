@@ -50,7 +50,38 @@ type Command struct {
 	// Aliases are other words for it. Help names them on its line, and lists
 	// no line of their own.
 	Aliases []string
+	// Asks is what the menu asks before it runs the command, in the order
+	// the words follow it. Nil runs it at once.
+	Asks []Ask
 }
+
+// Ask is one thing the menu asks for a command.
+type Ask struct {
+	// ID names the field in the window.
+	ID string
+	// Kind is what is asked.
+	Kind AskKind
+	// Label and Hint are what the window says about it.
+	Label string
+	Hint  string
+	// Choices are the answers to an AskOne, with the word each one adds.
+	Choices []Choice
+	// Optional lets it be left empty.
+	Optional bool
+}
+
+// AskKind is the shape of an Ask.
+type AskKind int
+
+// The kinds.
+const (
+	// AskPerson is a Slack user to pick, or a username or member code to type.
+	AskPerson AskKind = iota
+	// AskText is words to type.
+	AskText
+	// AskOne is one of the Choices.
+	AskOne
+)
 
 // SlashCommand is the command people type in Slack.
 const SlashCommand = "/prusaconnect"
@@ -69,6 +100,8 @@ const (
 func Commands() []Command {
 	const who = "<@user|username|member code>"
 
+	person := []Ask{{ID: "who", Kind: AskPerson, Label: "Who"}}
+
 	return []Command{
 		{Name: "status", Summary: "Tick printers and see what they are doing, or post it in #bots.", Who: InBots, Group: groupPrinters},
 		{Name: "jobs", Summary: "Tick printers and see their last prints.", Who: InBots, Group: groupPrinters},
@@ -77,13 +110,23 @@ func Commands() []Command {
 		{Name: "signup", Summary: "Make your account (denhac members with 3D Printer User).", Who: Anyone, Group: groupAccount},
 		{Name: "password", Summary: "Set a new password on your account.", Who: Anyone, Group: groupAccount},
 		{Name: "whoami", Summary: "What the bot knows about you.", Who: Anyone, Group: groupAccount},
-		{Name: "link", Usage: "[code]", Summary: "Link your Slack user to an account you already have.", Who: Anyone, Group: groupAccount},
-		{Name: "suspend", Usage: "[@user|username|member code] [reason]", Summary: "Turn an account off until an admin lifts it. Alone, lists the suspensions.", Who: Admins, Group: groupAdmins},
-		{Name: "unsuspend", Usage: who, Summary: "Lift a suspension.", Who: Admins, Group: groupAdmins},
-		{Name: "lookup", Usage: who, Summary: "Which member code, Slack user and account belong together.", Who: Admins, Group: groupAdmins},
-		{Name: "admin", Usage: who, Summary: "Make a member's account an admin.", Who: Admins, Group: groupAdmins},
-		{Name: "unadmin", Usage: who, Summary: "Take admin from an account the bot made an admin.", Who: Admins, Group: groupAdmins},
-		{Name: "backup", Usage: "[list]", Summary: "Back up the printer server: its settings, accounts and this bot's records, kept on the Pi. list shows the ones kept.", Who: Admins, Group: groupAdmins},
+		{Name: "link", Usage: "[code]", Summary: "Link your Slack user to an account you already have.", Who: Anyone, Group: groupAccount,
+			Asks: []Ask{{ID: "code", Kind: AskText, Label: "Code", Optional: true,
+				Hint: "Leave it empty to get the address to open. Type the code that page shows you to finish."}}},
+		{Name: "suspend", Usage: "[@user|username|member code] [reason]", Summary: "Turn an account off until an admin lifts it. Alone, lists the suspensions.", Who: Admins, Group: groupAdmins,
+			Asks: []Ask{
+				{ID: "who", Kind: AskPerson, Label: "Who", Optional: true, Hint: "Leave it empty to list the suspensions."},
+				{ID: "reason", Kind: AskText, Label: "Reason", Optional: true, Hint: "Kept with the suspension, for the other admins."},
+			}},
+		{Name: "unsuspend", Usage: who, Summary: "Lift a suspension.", Who: Admins, Group: groupAdmins, Asks: person},
+		{Name: "lookup", Usage: who, Summary: "Which member code, Slack user and account belong together.", Who: Admins, Group: groupAdmins, Asks: person},
+		{Name: "admin", Usage: who, Summary: "Make a member's account an admin.", Who: Admins, Group: groupAdmins, Asks: person},
+		{Name: "unadmin", Usage: who, Summary: "Take admin from an account the bot made an admin.", Who: Admins, Group: groupAdmins, Asks: person},
+		{Name: "backup", Usage: "[list]", Summary: "Back up the printer server: its settings, accounts and this bot's records, kept on the Pi. list shows the ones kept.", Who: Admins, Group: groupAdmins,
+			Asks: []Ask{{ID: "what", Kind: AskOne, Label: "Backup", Choices: []Choice{
+				{Value: "make", Label: "Make a backup now"},
+				{Value: "list", Label: "List the backups kept"},
+			}}}},
 		{Name: "help", Summary: "This list.", Who: Anyone, Group: groupBot},
 		{Name: "bot", Summary: "How the bot itself is doing.", Who: Anyone, Group: groupBot},
 	}
@@ -101,7 +144,8 @@ func Lookup(name string) (Command, bool) {
 }
 
 // Parse splits the text typed after the slash command into the command's word
-// and its arguments. No text at all is help.
+// and its arguments. No text at all is help; Bot answers it with the menu
+// first.
 func Parse(text string) (name string, args []string) {
 	words := strings.Fields(text)
 	if len(words) == 0 {
@@ -140,8 +184,11 @@ func Help(admin bool) Message {
 	}
 
 	return Message{
-		Title:  "Printer bot",
-		Lines:  []string{"Type " + SlashCommand + " and a command. Only you see the answers, unless a command says it posts."},
+		Title: "Printer bot",
+		Lines: []string{
+			"Type " + SlashCommand + " alone for a menu, or " + SlashCommand + " and a command. " +
+				"Only you see the answers, unless a command says it posts.",
+		},
 		Groups: groups,
 		Footer: "Built on Prusa Connect by Prusa Research.",
 	}

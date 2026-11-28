@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -113,6 +114,25 @@ func (f *accountServer) start(t *testing.T) *Accounts {
 	})
 	mux.HandleFunc("GET /api/v1/server/backups", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"id":"backup-20261126T170000Z","created_at":"2026-11-26T17:00:00Z","files":[{"size":7}]}]`))
+	})
+	// The command records, as beta.2 answers an admin: c1 sent by a person,
+	// c2 by an app token, c3 by nobody the record names.
+	mux.HandleFunc("GET /api/v1/commands/{id}", func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("id") {
+		case "c1":
+			_, _ = w.Write([]byte(`{"command_id":"c1","verb":"core.command.start_print","status":"succeeded",` +
+				`"auth_type":"user","auth_id":"m1"}`))
+		case "c2":
+			_, _ = w.Write([]byte(`{"command_id":"c2","verb":"core.command.start_print","auth_type":"token","auth_id":"t9"}`))
+		case "c3":
+			_, _ = w.Write([]byte(`{"command_id":"c3","verb":"core.command.start_print"}`))
+		case "c5":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"code":"core.internal/BROKEN"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"core.validation/RESOURCE_NOT_FOUND"}`))
+		}
 	})
 	mux.HandleFunc("GET /api/v1/grants/subject/{subject}/direct", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
@@ -292,5 +312,22 @@ func TestBackups(t *testing.T) {
 	list, err := b.List(context.Background())
 	if err != nil || len(list) != 1 || list[0].Size != 7 {
 		t.Errorf("List = %+v, %v", list, err)
+	}
+}
+
+func TestSender(t *testing.T) {
+	f := newAccountServer()
+	f.start(t)
+	c := NewCommands(f.session)
+	ctx := context.Background()
+
+	for id, want := range map[string]string{"c1": "m1", "c2": "", "c3": "", "c4": ""} {
+		if got, err := c.Sender(ctx, id); err != nil || got != want {
+			t.Errorf("Sender(%s) = %q, %v; want %q", id, got, err, want)
+		}
+	}
+
+	if _, err := c.Sender(ctx, "c5"); err == nil || !strings.Contains(err.Error(), "BROKEN") {
+		t.Errorf("a server failure: %v", err)
 	}
 }

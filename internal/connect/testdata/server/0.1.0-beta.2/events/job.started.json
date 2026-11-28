@@ -14,6 +14,7 @@
   "device_job_id": "42",
   "path": "/usb/bracket.bgcode",
   "display_name": "bracket.bgcode",
+  "command_id": "01EXAMPLECOMMAND0000000001",
   "started": "2026-11-25T19:00:00Z"
  }
 }

@@ -74,6 +74,9 @@ type JobThread struct {
 	Started time.Time `json:"started"`
 	Posted  bool      `json:"posted"`
 	Settled bool      `json:"settled"`
+	// By is who started the print, kept so the message still names them once
+	// it is replaced by the outcome.
+	By *Person `json:"by,omitempty"`
 }
 
 // Pending is a printer waiting for a person, or away during a print: noticed
@@ -286,7 +289,7 @@ func (n *Notifier) started(device string, j Job) []Action {
 		return nil
 	}
 
-	n.st.Jobs[j.ID] = &JobThread{Device: device, File: j.File, Started: j.Started, Posted: true}
+	n.st.Jobs[j.ID] = &JobThread{Device: device, File: j.File, Started: j.Started, Posted: true, By: j.By}
 	n.prune()
 
 	lines := []string{"▶ " + n.name(device) + " started " + fileName(j)}
@@ -294,7 +297,16 @@ func (n *Notifier) started(device string, j Job) []Action {
 		lines = append(lines, "About "+span(j.TimeRemaining)+" to go.")
 	}
 
-	return []Action{{Kind: ActPost, Thread: JobKey(j.ID), Message: Message{Lines: lines}}}
+	return []Action{{Kind: ActPost, Thread: JobKey(j.ID), Message: Message{Lines: lines, Byline: startedBy(j.By)}}}
+}
+
+// startedBy is the byline naming who started a print, or nil.
+func startedBy(who *Person) *Byline {
+	if who == nil || (who.Chat == "" && who.Name == "") {
+		return nil
+	}
+
+	return &Byline{Text: "Started by", Who: *who}
 }
 
 // settled closes a print. gap is a print that started and ended while the bot
@@ -322,7 +334,7 @@ func (n *Notifier) settled(device string, j Job, gap bool) []Action {
 			{Kind: ActReply, Thread: JobKey(j.ID), Message: Message{Lines: []string{endLine(j)}}, StillOf: device},
 			{Kind: ActUpdate, Thread: JobKey(j.ID), Message: Message{Lines: []string{
 				outcomeIcon(j.Outcome) + " " + name + " " + outcomeVerb(j.Outcome) + " " + fileName(j),
-			}}},
+			}, Byline: startedBy(t.By)}},
 		}
 	}
 

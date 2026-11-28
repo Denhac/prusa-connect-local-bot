@@ -130,7 +130,19 @@ func (b *Bot) accounts(f func(context.Context, *AccountsService, Request, []stri
 
 // Interact answers a click or a window's submit.
 func (b *Bot) Interact(ctx context.Context, it Interaction, ui UI) {
+	if it.Action != "" && it.ModalID != "" {
+		ui = inWindow{ui: ui, id: it.ModalID} // a button in a window answers there
+	}
+
 	switch it.Callback {
+	case menuPick:
+		b.menuPicked(ctx, it, ui)
+
+		return
+	case menuRun:
+		b.menuRan(ctx, it, ui)
+
+		return
 	case statusPick:
 		b.statusPicked(ctx, it, ui)
 
@@ -168,12 +180,16 @@ func (b *Bot) Interact(ctx context.Context, it Interaction, ui UI) {
 
 // Handle answers one command through its UI.
 func (b *Bot) Handle(ctx context.Context, r Request, ui UI) {
-	if m := b.answer(ctx, r, ui); len(m.Lines) > 0 || len(m.Fields) > 0 || m.Title != "" {
+	if m := b.answer(ctx, r, ui); !m.empty() {
 		_ = ui.Respond(ctx, m) // a failed answer has nowhere else to go
 	}
 }
 
 func (b *Bot) answer(ctx context.Context, r Request, ui UI) Message {
+	if strings.TrimSpace(r.Text) == "" {
+		return b.menu(ctx, r, ui)
+	}
+
 	name, args := Parse(r.Text)
 
 	c, known := Lookup(name)

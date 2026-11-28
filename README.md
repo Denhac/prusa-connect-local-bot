@@ -5,8 +5,8 @@ server. It runs **inside** the server as a service module: the server starts it,
 restarts it when it fails, and keeps its settings and secrets.
 
 What it does, when finished:
-- **Status in #bots:** prints that start and end (with a camera still), printers
-  waiting for a person, and printers that drop off mid-print.
+- **Status in #bots:** prints that start (with who started them) and end (with a
+  camera still), printers waiting for a person, and printers that drop off mid-print.
 - **Accounts:** a denhac member with the "3D Printer User" authorization creates
   their account on the printer server, and resets its password, with `/prusaconnect`.
   Former members are turned to viewer, then removed after 90 days. Admins can suspend
@@ -20,6 +20,8 @@ covers the tests and the checklist on the test server.
 
 **Status: phase 3.** The module posts print starts and ends (with a camera still),
 printers waiting for a person, and printers that drop off mid-print to #bots.
+- **A menu:** `/prusaconnect` alone opens a window to pick the command from. Each
+  command can also be typed.
 - **For everyone:** `/prusaconnect help` and `bot`.
 - **In #bots:** `status`, `jobs` and `snap`.
 - **For denhac members:** `signup`, `password`, `whoami` and `link`.

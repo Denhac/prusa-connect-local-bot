@@ -26,6 +26,11 @@ type Modal struct {
 	Fields []Field
 	// Link is an address drawn as a link after the fields, if any.
 	Link string
+	// Groups, Buttons and Footer are drawn as a message's are. A click on a
+	// button in a window answers in that window.
+	Groups  []Group
+	Buttons []Button
+	Footer  string
 	// Inputs are the fields, in order.
 	Inputs []Input
 	// Callback names what a submit is for. Empty is a window with no submit.
@@ -35,8 +40,8 @@ type Modal struct {
 	Meta string
 }
 
-// Input is one field in a window: a line of text, or with Choices, boxes to
-// tick, one or more.
+// Input is one field in a window: a line of text, a person to pick, or with
+// Choices, boxes to tick, one or more.
 type Input struct {
 	ID      string
 	Label   string
@@ -44,6 +49,11 @@ type Input struct {
 	Hint    string
 	// Choices make the field a set of boxes to tick.
 	Choices []Choice
+	// One lets only one of the Choices be picked.
+	One bool
+	// Person makes the field a chat user to pick. The user's ID comes back
+	// in Interaction.Picked.
+	Person bool
 	// Optional lets the window be sent with the field left empty.
 	Optional bool
 }
@@ -62,7 +72,9 @@ type Interaction struct {
 	Action string
 	Value  string
 	// Callback, Meta, Inputs, Picked and ModalID are a window's: the text
-	// typed into each field, and the choices ticked in each field, by its ID.
+	// typed into each field, and the choices ticked or the person picked in
+	// each field, by its ID. A click on a button in a window has ModalID
+	// too.
 	Callback string
 	Meta     string
 	Inputs   map[string]string

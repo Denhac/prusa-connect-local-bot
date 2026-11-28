@@ -128,7 +128,7 @@ func Decode(raw json.RawMessage) (domain.Event, bool) {
 		}
 
 		ev.Kind = domain.EventJobStarted
-		ev.Job = domain.Job{ID: j.JobID, File: shown(j.DisplayName, j.Path), Started: j.Started}
+		ev.Job = domain.Job{ID: j.JobID, File: shown(j.DisplayName, j.Path), Started: j.Started, CommandID: j.CommandID}
 	case event.TypeDeviceJobSettled:
 		var j event.JobSettled
 		if json.Unmarshal(env.Data, &j) != nil || j.JobID == "" {

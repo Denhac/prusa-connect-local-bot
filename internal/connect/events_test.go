@@ -34,7 +34,8 @@ func frame(t *testing.T, name string) domain.Event {
 
 func TestDecodeJobs(t *testing.T) {
 	started := frame(t, "job.started.json")
-	if started.Kind != domain.EventJobStarted || started.Job.ID == "" || started.Job.File != "bracket.bgcode" {
+	if started.Kind != domain.EventJobStarted || started.Job.ID == "" || started.Job.File != "bracket.bgcode" ||
+		started.Job.CommandID != "01EXAMPLECOMMAND0000000001" {
 		t.Errorf("started is %+v", started)
 	}
 

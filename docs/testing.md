@@ -79,6 +79,9 @@ line says what to do, then what must happen.
 
 - [ ] Start a real print. #bots gets the start with a camera still, and its end with a
       still in the same thread.
+- [ ] Start a print from the web app as a linked member or admin. The start post says
+      "Started by" and mentions them, and still does after the print ends. Started at
+      the printer's screen, it names nobody.
 - [ ] Restart the server mid-print. Nothing is posted twice, and the end still lands in
       the thread.
 - [ ] A printer that waits for a person (`awaiting_operator`) posts once. A printer
@@ -94,6 +97,19 @@ line says what to do, then what must happen.
       lists their last prints in the window. Outside #bots, `jobs`, `snap` and `status` say to use
       #bots.
 - [ ] `snap` in a channel the bot is not in says to invite it.
+
+### The menu
+
+- [ ] `/prusaconnect` alone, as a member outside #bots. A window lists the account and
+      bot commands, no printer or admin commands, and says the printer ones are in #bots.
+- [ ] The same in #bots lists `status`, `jobs` and `snap` too. Picking `status` turns the
+      window into the printer picker.
+- [ ] As a linked admin, "Admin commands…" opens the admin page. `lookup`, then a person
+      picked (or a username typed), shows the record in the window.
+- [ ] `suspend` from the menu: its confirm button is in the window, and pressing it
+      answers there.
+- [ ] Closing the window before a slow answer (`backup`) arrives: the answer comes as a
+      direct message.
 
 ### Accounts (phase 2)
 

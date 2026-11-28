@@ -65,6 +65,45 @@ func TestAPrintFromStartToEnd(t *testing.T) {
 	expect(t, "the same end again", n.Apply(Event{Kind: EventJobSettled, Device: "a", Job: ended("j1", OutcomeFinished, time.Hour)}, start), "")
 }
 
+// TestStartNamesWhoStartedIt keeps the byline on the start post and on the
+// outcome that replaces it, across a restart.
+func TestStartNamesWhoStartedIt(t *testing.T) {
+	n := newNotifier()
+	j := job("j1")
+	j.By = &Person{Chat: "U1", Name: "example"}
+
+	got := n.Apply(Event{Kind: EventJobStarted, Device: "a", Job: j}, start)
+	if len(got) != 1 || got[0].Message.Byline == nil || *got[0].Message.Byline != (Byline{"Started by", *j.By}) {
+		t.Fatalf("start said %+v", got)
+	}
+
+	encoded, err := json.Marshal(n.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var st NotifyState
+	if err := json.Unmarshal(encoded, &st); err != nil {
+		t.Fatal(err)
+	}
+
+	again := NewNotifier(DefaultNotifyConfig(), st)
+	again.Rebuild(Snapshot{Printers: []Printer{{ID: "a", Name: "MK4S-1", Connected: true}}}, start)
+
+	got = again.Apply(Event{Kind: EventJobSettled, Device: "a", Job: ended("j1", OutcomeFinished, time.Hour)}, start)
+	if len(got) != 2 || got[1].Kind != ActUpdate || got[1].Message.Byline == nil || got[1].Message.Byline.Who != *j.By {
+		t.Errorf("the end said %+v", got)
+	}
+
+	if got[0].Message.Byline != nil {
+		t.Errorf("the reply in the thread names them again: %+v", got[0].Message)
+	}
+
+	if plain := newNotifier().Apply(Event{Kind: EventJobStarted, Device: "a", Job: job("j2")}, start); plain[0].Message.Byline != nil {
+		t.Errorf("a print nobody is known to have started has a byline: %+v", plain[0].Message)
+	}
+}
+
 func TestStartMentionsTimeLeft(t *testing.T) {
 	got := newNotifier().Apply(Event{Kind: EventJobStarted, Device: "a", Job: job("j1")}, start)
 	if len(got) != 1 || got[0].Message.Lines[1] != "About 2 h 10 min to go." {

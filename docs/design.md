@@ -317,6 +317,9 @@ type Chat interface {           // internal/slack
 type StillSource interface {    // internal/camera
     Still(ctx, deviceID string, fresh bool) (JPEG, error)
 }
+type Senders interface {        // internal/serverhttp, signed in as slackbot (0.11.0)
+    Sender(ctx, commandID string) (accountID string, err error) // "" when no account sent it
+}
 ```
 
 **Access policy.** `domain/access.go` turns a `Membership` into the access it gives,
@@ -386,8 +389,26 @@ linked admin the server confirms (0.6.0).
 | `lookup <@user\|username\|member code>` | admins | ephemeral: the member record behind any of the three (see "Lookup") |
 | `bot` | anyone | the module's health |
 
+**The menu (0.12.0).** `/prusaconnect` alone opens a window, `internal/domain/menu.go`:
+- **Its choices** are radio buttons, one for each command the person may run there,
+  from the same table as help. The printer commands are listed only in #bots. An admin
+  gets "Admin commands…", which opens the admin commands as a page of their own, since
+  Slack draws at most 10 radio buttons. A test holds each page to 10.
+- **A command that takes words** asks for them on a second page, from the command's
+  `Asks`. A person is a Slack user picker (it arrives as a mention), or a username or
+  member code typed. Then a reason, a code, or a choice (`backup`: make one, or list).
+  The page builds the same text a person would type, and runs it through the same path,
+  with the same checks.
+- **The command answers in the menu's window.** A message becomes the window's
+  content. A command's own window (the printer pickers, signup, password) replaces
+  the menu. A button in that window answers in the window too: a click inside a window
+  carries the window's id.
+- **When the window cannot open** (no trigger), `/prusaconnect` alone answers help, as
+  before. When it was closed meanwhile, the answer goes as a direct message, never with
+  a password in it.
+
 **Answers.**
-- Command answers go through `response_url`.
+- Command answers go through `response_url`; answers to the menu go into its window.
 - **Passwords appear only in modals.**
 - If the person closed the modal before the password arrived, the bot answers
   ephemerally, without the password: "run `password` to get a new one".
@@ -398,7 +419,7 @@ linked admin the server confirms (0.6.0).
 
 | signal | message | rules |
 |---|---|---|
-| a print starts | "▶ **MK4S-1** started `bracket.bgcode`, about 2 h 10 min" | one top-level message per `job_id` |
+| a print starts | "▶ **MK4S-1** started `bracket.bgcode`, about 2 h 10 min", then "Started by @someone" | one top-level message per `job_id`. The byline is [who started it](#who-started-a-print-0110), when the bot can tell |
 | a print ends | "✅ finished / ❌ failed / ⏹ cancelled in 2 h 04 min, 31 g", with a still | a thread reply, and the parent is updated. If there is no parent, a new message |
 | the printer needs a person (`awaiting_operator`, or an attention state in `device.state.changed`) | "⚠ **MK4S-1** needs a person: *Filament runout*", with the dialog text | only the reasons in `notify.issue_reasons`, after 30 s; cleared in the thread |
 | the printer drops off **mid-print** | "MK4S-1 went offline during a print" / "is back" | only while a job is open, after 2 min |
@@ -408,6 +429,24 @@ The rules live in `internal/domain/notify.go`, a reducer that does no I/O: event
 snapshots and the clock go in, and posts, replies and updates come out. The setting
 `issue_reasons` (default `["awaiting_operator"]`) says which issue reasons mean "needs a
 person". A per-signal on/off switch is left out until someone asks for one.
+
+### Who started a print (0.11.0)
+
+The start post ends with "Started by @someone", and keeps it when the outcome replaces
+the post.
+- `device.job.started` carries the `command_id` of the instruction that started the
+  print. A print started at the printer's own screen has none and names nobody.
+- Who sent an instruction is audit (`device.command.authorized`), which takes
+  `view_audit` on the printer: a device manager or an admin. The module itself holds
+  only `observe`. So the bot reads the command record over HTTP as `slackbot`,
+  `GET /api/v1/commands/{id}`, which answers `auth_type` `user` and the account's id.
+- The account becomes a Slack user through the bot's records: the member it was made
+  or claimed for, or the admin who linked it. Otherwise the post names the account's
+  username. The name is kept in the print's thread in the state file.
+- The lookup has 5 seconds. A slow or failing server posts the start without the line,
+  and the log says why. A print that began while the bot was not running has no event,
+  so it names nobody.
+- The mention notifies the person, which is the point: they hear their print started.
 
 **Until phase 2 checks membership,** `status`, `jobs` and `snap` answer only when typed in
 #bots. Only members can see that channel.

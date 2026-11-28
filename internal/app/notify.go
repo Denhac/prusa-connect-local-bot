@@ -29,7 +29,15 @@ const (
 	inQueue      = 64
 	stillTimeout = 20 * time.Second
 	sendAttempts = 3
+	// whoTimeout bounds finding out who started a print, so a slow server
+	// or a busy account service never holds back a start post.
+	whoTimeout = 5 * time.Second
 )
+
+// starters names who started a print. domain.Starters implements it.
+type starters interface {
+	StartedBy(ctx context.Context, commandID string) (*domain.Person, error)
+}
 
 // notifyLoop owns the reducer and the state file, and posts what the reducer
 // decides. One goroutine runs it (docs/design.md, "Status to #bots").
@@ -45,6 +53,8 @@ type notifyLoop struct {
 	channel string
 	version string
 	now     func() time.Time
+	// starters names who started a print; nil leaves prints unnamed.
+	starters starters
 
 	in     chan []domain.Event
 	resync atomic.Bool
@@ -160,6 +170,10 @@ func (l *notifyLoop) apply(ctx context.Context, batch []domain.Event) {
 	now := l.now()
 
 	for _, ev := range batch {
+		if ev.Kind == domain.EventJobStarted {
+			ev.Job.By = l.startedBy(ctx, ev.Job.CommandID)
+		}
+
 		l.execute(ctx, l.reducer.Apply(ev, now))
 
 		if ev.At.After(l.state.LastApplied) {
@@ -169,6 +183,42 @@ func (l *notifyLoop) apply(ctx context.Context, batch []domain.Event) {
 
 	l.setStatus(func(s *domain.NotifyStatus) { s.LastEvent = now })
 	l.save()
+}
+
+// startedBy is who sent the instruction that started a print, or nil when
+// nobody can tell within whoTimeout. The post goes out either way.
+func (l *notifyLoop) startedBy(ctx context.Context, commandID string) *domain.Person {
+	if l.starters == nil || commandID == "" {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, whoTimeout)
+	defer cancel()
+
+	type answer struct {
+		who *domain.Person
+		err error
+	}
+
+	got := make(chan answer, 1)
+
+	go func() {
+		who, err := l.starters.StartedBy(ctx, commandID)
+		got <- answer{who, err}
+	}()
+
+	select {
+	case a := <-got:
+		if a.err != nil {
+			l.log.Warn("could not tell who started a print", "command", commandID, "error", a.err)
+		}
+
+		return a.who
+	case <-ctx.Done():
+		l.log.Warn("could not tell in time who started a print", "command", commandID)
+
+		return nil
+	}
 }
 
 // announce posts that the module started, when that is news.

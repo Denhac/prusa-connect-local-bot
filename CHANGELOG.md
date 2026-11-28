@@ -4,6 +4,28 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.12.0 - unreleased
+
+- `/prusaconnect` alone opens a menu: one choice for each command the person may run
+  there, the printer commands only in #bots, and for an admin, "Admin commands…" on a
+  page of its own (Slack draws at most 10 choices). A command that takes words asks
+  for them on a second page: a Slack user to pick, or a username or member code to
+  type, and a reason. Typing a command still works, and `help` still lists them.
+- The command picked answers in the menu's window: its message, its own window (the
+  printer pickers, signup, a new password) and its confirm buttons. A window closed
+  meanwhile gets the answer as a direct message.
+
+## 0.11.0 - unreleased
+
+- A print's start post in #bots says who started it: "Started by @someone", a Slack
+  mention, for a member or a linked admin. An account the bot links to nobody is named
+  by its username. The line stays when the post is replaced by the outcome. A print
+  started at the printer's own screen, or one that began while the bot was not
+  running, names nobody.
+- The bot reads who sent the start instruction from the server's command record
+  (`GET /api/v1/commands/{id}`), signed in as `slackbot`, since who commanded a printer
+  is audit the server tells only an admin. Without `admin_password` prints name nobody.
+
 ## 0.10.0 - unreleased
 
 - Fewer writes to the Pi's SD card. The status part of the state file is written at once

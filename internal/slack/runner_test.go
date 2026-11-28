@@ -278,3 +278,84 @@ func TestRenderButtonsAndLink(t *testing.T) {
 		}
 	}
 }
+
+// TestModalPicksOne draws a pick of one as radio buttons, past 10 as a menu,
+// a person as a user picker, and a message's parts in a window.
+func TestModalPicksOne(t *testing.T) {
+	few := []domain.Choice{{Value: "status", Label: "status", Detail: "Tick printers."}, {Value: "bot", Label: "bot"}}
+
+	encoded, err := json.Marshal(modalView(domain.Modal{
+		Title: "Printer bot", Callback: "menu", Submit: "Next", Footer: "Or type it.",
+		Inputs: []domain.Input{
+			{ID: "command", Label: "Command", Choices: few, One: true},
+			{ID: "who", Label: "Who", Person: true, Optional: true},
+		},
+		Groups:  []domain.Group{{Heading: "Admins", Items: []domain.Item{{Code: "/prusaconnect lookup", Text: "Look up."}}}},
+		Buttons: []domain.Button{{Action: "suspend-confirm", Value: "tok", Label: "Suspend"}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		`"type":"radio_buttons"`, `"action_id":"command"`, `"text":"Tick printers."`,
+		`"type":"users_select"`, `"action_id":"who"`, `"text":"Or type it."`, `*Admins*`, `"action_id":"suspend-confirm"`,
+		`"submit":{"type":"plain_text","text":"Next"`,
+	} {
+		if !strings.Contains(string(encoded), want) {
+			t.Errorf("the window lacks %s: %s", want, encoded)
+		}
+	}
+
+	var many []domain.Choice
+	for i := range 12 {
+		many = append(many, domain.Choice{Value: fmt.Sprint(i), Label: fmt.Sprint("command ", i)})
+	}
+
+	encoded, _ = json.Marshal(modalView(domain.Modal{Inputs: []domain.Input{{ID: "command", Label: "Command", Choices: many, One: true}}}))
+	if !strings.Contains(string(encoded), `"type":"static_select"`) {
+		t.Errorf("12 choices of one went out as %s", encoded)
+	}
+
+	if v := modalView(domain.Modal{Title: "Done", Callback: "menu-answer"}); v.Submit != nil {
+		t.Errorf("a window with no submit label has a submit: %+v", v.Submit)
+	}
+}
+
+// TestInteractionOf reads each kind of field of a submit, and a click in a
+// window with the window's id.
+func TestInteractionOf(t *testing.T) {
+	var cb slack.InteractionCallback
+	cb.Type, cb.User.ID = slack.InteractionTypeViewSubmission, "U1"
+	cb.View.ID, cb.View.CallbackID, cb.View.PrivateMetadata = "V1", "menu-run", "C0BOTS\nlookup"
+	cb.View.State = &slack.ViewState{Values: map[string]map[string]slack.BlockAction{
+		"command":   {"command": {Type: slack.ActionType(slack.METRadioButtons), SelectedOption: slack.OptionBlockObject{Value: "lookup"}}},
+		"who":       {"who": {Type: slack.ActionType(slack.OptTypeUser), SelectedUser: "U0EXAMPLE"}},
+		"who-typed": {"who-typed": {Type: "plain_text_input", Value: "abcd"}},
+		"printers":  {"printers": {Type: slack.ActionType(slack.METCheckboxGroups), SelectedOptions: []slack.OptionBlockObject{{Value: "a"}, {Value: "b"}}}},
+		"empty":     {"empty": {Type: slack.ActionType(slack.METRadioButtons)}},
+	}}
+
+	it, ok := interactionOf(cb)
+	switch {
+	case !ok, it.ModalID != "V1", it.Callback != "menu-run", it.Meta != "C0BOTS\nlookup":
+		t.Errorf("the submit read as %+v", it)
+	case fmt.Sprint(it.Picked["command"], it.Picked["who"], it.Picked["printers"]) != "[lookup] [U0EXAMPLE] [a b]":
+		t.Errorf("picked %v", it.Picked)
+	case it.Inputs["who-typed"] != "abcd", len(it.Picked["empty"]) != 0:
+		t.Errorf("inputs %v, picked %v", it.Inputs, it.Picked)
+	}
+
+	var click slack.InteractionCallback
+	click.Type, click.View.ID = slack.InteractionTypeBlockActions, "V2"
+	click.ActionCallback.BlockActions = []*slack.BlockAction{{ActionID: "suspend-confirm", Value: "tok"}}
+
+	if it, ok := interactionOf(click); !ok || it.Action != "suspend-confirm" || it.ModalID != "V2" || it.Callback != "" {
+		t.Errorf("the click read as %+v", it)
+	}
+
+	click.ActionCallback.BlockActions = nil
+	if _, ok := interactionOf(click); ok {
+		t.Error("a click with no action was read")
+	}
+}

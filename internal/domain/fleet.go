@@ -75,6 +75,12 @@ type Job struct {
 	// FilamentMM is how much filament the printer says it used, when it says.
 	FilamentMM    float64
 	FilamentKnown bool
+	// CommandID is the server's instruction that started the print, empty for
+	// a print started at the printer's own screen. Only the start event
+	// carries it.
+	CommandID string
+	// By is who started the print, when the bot found out.
+	By *Person
 }
 
 // The outcomes the server gives an ended print.
@@ -95,6 +101,14 @@ type Fleet interface {
 	// History is the prints of one printer that ended since a moment, newest
 	// first, at most limit of them.
 	History(ctx context.Context, device string, since time.Time, limit int) ([]Job, error)
+}
+
+// Senders reads who sent a printer an instruction through the server.
+// internal/serverhttp implements it.
+type Senders interface {
+	// Sender is the id of the account that authorized an instruction, or ""
+	// when no account did, such as a module or an app token.
+	Sender(ctx context.Context, commandID string) (string, error)
 }
 
 // Stills fetches pictures from the printers' cameras. internal/camera
