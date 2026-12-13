@@ -4,6 +4,12 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.12.1 - unreleased
+
+- Built against the SDK `v0.1.0-beta.3`, and tested on a prusa-connect 0.1.0-beta.3
+  server. Nothing the module uses changed. Beta.3 names a new backup by its time and
+  version alone, such as `20261213T203500Z-0.1.0-beta.3`, and `backup list` shows it so.
+
 ## 0.12.0 - unreleased
 
 - `/prusaconnect` alone opens a menu: one choice for each command the person may run

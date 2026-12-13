@@ -5,7 +5,8 @@ draft 2's accounts, rebuild and deploy). Each finding was checked against the so
 before it was taken in. The user's decisions of the same day are worked in.
 
 Sister project: prusaConnectCamera (the Pi camera bots). Server source:
-`prusa3d/prusa-connect` (paths below prefixed `srv:`), at tag `v0.1.0-beta.2`.
+`prusa3d/prusa-connect` (paths below prefixed `srv:`), at tag `v0.1.0-beta.2`; the
+module now builds against beta.3 ([compat.md](compat.md)).
 Repository: `git@github.com:Denhac/prusa-connect-local-bot.git`. The Go module path is
 `github.com/denhac/prusa-connect-local-bot`, in lower case, because the server requires
 each path element to be a DNS label. GitHub treats both spellings as one repository.
@@ -84,8 +85,8 @@ Each was read in the source or checked live on 2026-11-25.
 
 ### The server and its modules
 
-- **Versions.** The test server runs **0.1.0-beta.2**; the user upgraded it on
-  2026-11-25. Beta.2 adds what this design uses:
+- **Versions.** The test server runs **0.1.0-beta.3** since 2026-12-13 (beta.2 from
+  2026-11-25). Beta.2 added what this design uses:
   - the event type `device.state.changed`
   - `Device.Ready` and `Device.Accepts`
   - the manifest blocks `routes.public`, `routes.staged` and `routes.headers`
@@ -222,7 +223,7 @@ Each was read in the source or checked live on 2026-11-25.
 | # | decision | why | rejected |
 |---|---|---|---|
 | D1 | A **service module** | The user asked for it. The host supervises it and keeps its secrets. It reads the fleet with no token to renew | A separate systemd service |
-| D2 | **Go**, `require github.com/prusa3d/prusa-connect/sdk v0.1.0-beta.2`, the version the Pi runs | The published SDK and its tests. An upgrade is a version bump, and a wire change fails the build | Rust over a hand-written wire. A submodule and a `replace` line |
+| D2 | **Go**, `require github.com/prusa3d/prusa-connect/sdk`, at the version the Pi runs (beta.3 since 0.12.1) | The published SDK and its tests. An upgrade is a version bump, and a wire change fails the build | Rust over a hand-written wire. A submodule and a `replace` line |
 | D3 | **Slack Socket Mode** | Outbound only, which fits a LAN-only server | HTTP events, which need the server on the internet |
 | D4 | **`slack-go/slack`**, pinned, only in `internal/slack` | The mature Go client, kept to one package | A hand-written client |
 | D5 | Fleet and events through the **wire, as the module itself** (`observe`) | No token; the operator approves the permission | Server HTTP with a token |
@@ -1090,7 +1091,7 @@ The user commits at each milestone after reviewing it.
 - **No audit channel.** Account actions go to the server's log.
 - **Ownership:** the user owns the Slack app, and the repository is in the denhac
   GitHub organisation.
-- **The Pi runs beta.2.**
+- **The Pi runs the newest beta** (beta.3 since 2026-12-13).
 - **The user commits.** Work stops at milestones for review.
 
 ## Licence

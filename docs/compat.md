@@ -8,8 +8,10 @@ new.** `make compat-live` (phase 1) checks the server's part against a running s
 
 ## The prusa-connect server
 
-Tested with **0.1.0-beta.2**, with the SDK `github.com/prusa3d/prusa-connect/sdk
-v0.1.0-beta.2`. Before 1.0 the server reports breaking changes but does not block
+Tested with **0.1.0-beta.3**, with the SDK `github.com/prusa3d/prusa-connect/sdk
+v0.1.0-beta.3` (module 0.12.1, 2026-12-13). From beta.2 to beta.3 the SDK packages the
+module imports only gained fields and manifest keys it does not use, and every server
+route it calls kept its shape. Before 1.0 the server reports breaking changes but does not block
 them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 
 ### The module wire (`internal/app`)
@@ -72,9 +74,9 @@ them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 | `PUT /api/v1/auth/accounts/{id}/role` | `{role}`: `operator` or `viewer`, and `admin` only from `MakeAdmin` on an account that is an operator now (0.5.0). 204. It takes a sign-in and `configure_resource` on `auth`, and refuses taking admin from the last admin |
 | `DELETE /api/v1/auth/accounts/{id}` | 204; 404 is taken as already gone. Only the sweep deletes, after `delete_after` lapsed |
 | `GET /api/v1/grants/subject/user:{id}/direct` | `{subject, items[]}`, each item `{object, relation, subject}`: the grants written on single printers for one account, on the printers the caller administers. An org role is not among them. The sweep only logs them |
-| `GET /api/v1/commands/{id}` | the record of one instruction: `verb`, `status`, and for a caller holding `view_audit` on the printer (an admin) `auth_type` and `auth_id`. A person is `auth_type` `user` with `auth_id` the account's `id` (its subject is `user:<id>`). 404 for an unknown id, 501 with no history provider. The start post's byline reads it |
+| `GET /api/v1/commands/{id}` | the record of one instruction: `verb`, `status`, and for a caller holding `view_audit` on the printer (an admin) `auth_type` and `auth_id`. A person is `auth_type` `user` with `auth_id` the account's `id` (its subject is `user:<id>`). 404 for an unknown id, 501 with no history provider. The start post's byline reads it seconds after the print starts. The record lives in the server's history provider, so a provider whose database is in the service's private `/tmp` loses every record at a server restart; the byline is then missing only for a print started just before one |
 | `/settings/account` (web app) | the page where a person changes their own password, with the current one. The password window links to it under `public_url` |
-| `POST /api/v1/server/backups`, `GET /api/v1/server/backups` | the server's own backups, for `/prusaconnect backup`. 201 is the manifest: `id`, `created_at`, `files[]` with `size`. 404 while `core.upgrade.enabled` is off. In beta.2 an id looks like `20261126T163543Z-0.1.0-beta.2-to-unknown`, not the docs' `backup-…` |
+| `POST /api/v1/server/backups`, `GET /api/v1/server/backups` | the server's own backups, for `/prusaconnect backup`. 201 is the manifest: `id`, `created_at`, `files[]` with `size`. 404 while `core.upgrade.enabled` is off. An id is the time and the version that made it, such as `20261213T203500Z-0.1.0-beta.3`. Beta.2 named it as if it led somewhere, `…-0.1.0-beta.2-to-unknown`, and such ids stay in the list after an upgrade |
 | `prusa-connect backup create -config <file> -json` (CLI) | the same backup, run as the server's user in its working directory by `deploy.sh backup`. Backups live in `<overlay dir>/upgrade/backups/<id>/`: `manifest.json`, `sqlite/*.db`, and `files/<source>/…`, such as `files/module-data/slack-bot/state.json`. The last 5 are kept (`core.upgrade.backup_retention`) |
 | `access.check` (wire) | `configure_resource` on `resource_kind`/`auth` for `user:<id>`, with `checks: [configure_resource]` and `check_absent_people: true`: whether a linked admin still administers the server |
 | `routes.serve` `GET /link` | the principal the host passes (`routesapi.PrincipalOf`); only `user:` principals get a code |

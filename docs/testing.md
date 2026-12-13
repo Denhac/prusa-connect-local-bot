@@ -18,7 +18,7 @@ make race    # the same tests under the race detector (needs a C compiler)
 |---|---|
 | `internal/domain` | the commands, the help text, the notification reducer, signup, password, link, suspend, admin, the journal and recovery, and the sweep. Fakes for every port, and a clock the test moves |
 | `internal/slack` | Block Kit rendering against golden files, the runner, the poster, profile reads |
-| `internal/serverhttp` | the sign-in and the account, camera and grant routes, against a fake server in the shape of 0.1.0-beta.2. It checks that no admin account and not the bot's own is changed |
+| `internal/serverhttp` | the sign-in and the account, camera and grant routes, against a fake server in the shape of 0.1.0-beta.2, which beta.3 kept. It checks that no admin account and not the bot's own is changed |
 | `internal/verify` | the denhac page parser and the profile reading, against made-up pages in `testdata/denhac/` |
 | `internal/connect`, `internal/app` | the wire calls, and a whole module lifecycle over a pipe |
 | `internal/settings`, `manifest_test.go` | each setting, and that `module.yaml`, `settings.Sent` and `openapi.json` agree |
@@ -48,7 +48,7 @@ git diff internal/slack/testdata/
 
 ## On the test server
 
-The test server is a Raspberry Pi running prusa-connect 0.1.0-beta.2, with the module
+The test server is a Raspberry Pi running prusa-connect 0.1.0-beta.3, with the module
 installed from `core.modules_local`.
 - Deploy as the README says.
 - Read the log with `deploy/deploy.sh status rpi@<server>`, or the `journalctl` lines
