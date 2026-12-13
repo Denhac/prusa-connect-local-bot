@@ -4,6 +4,18 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.12.2 - unreleased
+
+- The manifest declares port 443 as well as 8080 for `server_url`. A server that serves
+  HTTPS itself is reached at the name on its certificate, on 443. 8080 stays for the
+  default, plain http on loopback. The server shows this list on the Extensions page and
+  does not enforce it, so 0.12.1 already worked over HTTPS. The `server_url` summary
+  says which address to use.
+- The operations guide says what to change when the server moves to HTTPS: both
+  addresses, and the machine's certificate store while the certificate is self-signed.
+  Two new troubleshooting rows cover `x509:` and a 404 from the printers' port. The
+  test server moved on 2026-12-13.
+
 ## 0.12.1 - unreleased
 
 - Built against the SDK `v0.1.0-beta.3`, and tested on a prusa-connect 0.1.0-beta.3

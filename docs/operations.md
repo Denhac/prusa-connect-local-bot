@@ -245,6 +245,36 @@ last full sweep is kept in the state file.
   sending `xxxxx` back keeps the stored value.
 - **Never paste a token or password into Slack or a chat.** If one leaks, rotate it.
 
+## When the server moves to HTTPS
+
+When the server gets a certificate of its own (`core.api.tls`), the bot's two addresses
+change with it:
+
+- **`server_url`:** `https://<the name on the certificate>`. The default,
+  `http://127.0.0.1:8080`, stops working twice over:
+  - The certificate does not carry 127.0.0.1.
+  - Port 8080 is usually then the printers' own listener, which answers only the
+    printer routes.
+- **`public_url`:** the same `https://` address, so `link` and the password window send
+  people to it.
+
+The certificate also has to be one the server machine trusts, because the bot checks it
+against the system's certificate store:
+
+- **A Let's Encrypt certificate:** nothing to do.
+- **A self-signed one, while waiting for a real one:** add it to the machine's store
+  before saving the two settings. Saving restarts the module, and the module reads the
+  store when it starts:
+  ```
+  sudo cp <certificate>.pem /usr/local/share/ca-certificates/<name>.crt
+  sudo update-ca-certificates
+  ```
+  Once the real certificate is in place, remove that file and run
+  `sudo update-ca-certificates --fresh`.
+
+Both settings take effect when saved; the module restarts on its own. Run
+`/prusaconnect bot`, then `snap`, to see that the bot signs in.
+
 ## Updating and going back
 
 - **To update:** `deploy/deploy.sh push`, then **Update** on the Extensions page, as in
@@ -267,6 +297,8 @@ last full sweep is kept in the state file.
 | "The bot is not in this channel" / `not_in_channel` | the bot user was never invited | `/invite @printer-bot` in #bots |
 | "Account features are off: admin_password is not set" | no password for `slackbot` | set `admin_password` |
 | Account commands say the bot cannot reach the server, and the log shows 401 or `LOGIN_LIMITED` | `slackbot`'s password changed, or too many sign-ins | set the current password. A login limit clears by itself |
+| The same, and the log shows `x509:` | the bot does not trust the server's certificate, or `server_url` names an address the certificate does not carry, such as 127.0.0.1 | see [When the server moves to HTTPS](#when-the-server-moves-to-https) |
+| The same, and the log shows 404 `ROUTE_NOT_FOUND` | `server_url` still points at port 8080, which became the printers' own listener when the server moved to HTTPS | set `server_url` to the server's `https://` name |
 | "Linking is off: the module's public_url is not set" | `link` needs the address people open the server at | set `public_url` |
 | `signup` says the bot "cannot check your membership" | denhac.org or Slack did not answer, or the member page's layout changed | try later. If it lasts, see whether the page changed (`internal/verify`) |
 | `bot`: the sweep says "no member checked qualifies…" | the breaker held a full sweep | look at a member page by hand. If the authorization was renamed, set `verify.authorization` |

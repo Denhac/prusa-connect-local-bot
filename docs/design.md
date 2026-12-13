@@ -809,9 +809,16 @@ left alone until it is finished.
   - `internal/accounts` signs in when needed, keeps the session until shortly before
     `expires_at` (7 days), and sends it as `Bearer`.
 - **`server_url`.**
-  - Default `http://127.0.0.1:8080`.
-  - Once certbot TLS is on: `https://<server's LAN name>:8080`, or loopback
-    with the certificate's name as the TLS server name.
+  - Default `http://127.0.0.1:8080`, for a server without a certificate.
+  - On a server that serves HTTPS itself (the test server since 2026-12-13):
+    - Use `https://<the name on the certificate>`, port 443.
+    - Loopback does not work there. The certificate does not carry 127.0.0.1, and the
+      bot has no setting for another TLS server name.
+    - Port 8080 is then the printers' own listener, because printer firmware speaks TLS
+      1.2 with one cipher suite. It answers only the printer routes.
+    - The bot trusts what the machine's certificate store trusts. A self-signed
+      certificate goes into that store; see operations.md, "When the server moves to
+      HTTPS".
   - Plain `http` to anything but loopback is refused, and so are Tailscale addresses
     and `*.ts.net`.
 - **This password is full control of the server.** So the bot limits itself:
@@ -885,7 +892,7 @@ egress:
   - {host: slack.com, why: "Slack Web API and opening Socket Mode.", sends: "Status, answers, stills."}
   - {host: "*.slack.com", why: "The Socket Mode WebSocket and file uploads.", sends: "Acknowledgements and stills."}
   - {host: denhac.org, why: "Reads a member's public status page.", sends: "The member code."}
-  - {option: server_url, ports: [8080], why: "Signs in as the bot's account to manage member accounts.", sends: "The bot's password, account changes."}
+  - {option: server_url, ports: [443, 8080], why: "Signs in as the bot's account to manage member accounts.", sends: "The bot's password, account changes."}
 options:   # all optional: the module idles, reporting what is missing, until set
   - {key: slack_bot_token, type: secret, default: "", summary: "Bot token, xoxb-…"}
   - {key: slack_app_token, type: secret, default: "", summary: "App token for Socket Mode, xapp-…"}

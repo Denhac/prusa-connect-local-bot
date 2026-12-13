@@ -91,7 +91,7 @@ the module runs idle and lists what is missing, in `/prusaconnect bot` and at `G
 | `slack_app_token` | the Slack app's app-level token for Socket Mode, `xapp-…` (secret) |
 | `status_channel` | the channel ID of #bots, such as `C0123ABCD` |
 | `allow_guests` | whether Slack guest accounts may use the command (default `false`) |
-| `server_url` | where the bot signs in to the server's API (default `http://127.0.0.1:8080`). Plain http only to loopback; never a Tailscale address |
+| `server_url` | where the bot signs in to the server's API (default `http://127.0.0.1:8080`). On a server that serves HTTPS itself, the name on its certificate, such as `https://<server name>` ([operations](docs/operations.md#when-the-server-moves-to-https)). Plain http only to loopback; never a Tailscale address |
 | `admin_username` | the bot's own account on the server (default `slackbot`) |
 | `admin_password` | that account's password (secret). Camera stills and every account feature need it |
 | `public_url` | where people open the printer server in a browser, for the page `link` sends them to. Never a Tailscale address |

@@ -16,7 +16,7 @@ title: Slack bot
 summary: Posts printer status to Slack, and lets denhac members manage their account with /prusaconnect.
 codeowner: denhac
 kind: sink
-version: 0.12.1
+version: 0.12.2
 license: MIT
 contract_major: 1
 openapi: openapi.json
@@ -56,8 +56,10 @@ egress:
     from: process
     why: The Socket Mode WebSocket, and answers to commands through response_url.
     sends: Acknowledgements and command answers.
+  # 443 is a server that serves HTTPS itself, by its certificate's name. 8080 is
+  # the default, plain http on loopback, for a server without a certificate.
   - option: server_url
-    ports: [8080]
+    ports: [443, 8080]
     from: process
     why: Signs in as the bot's own account, to read camera pictures and to create and change members' accounts.
     sends: The bot account's name and password, then camera and account requests.
@@ -96,7 +98,7 @@ options:
   - key: server_url
     type: url
     default: "http://127.0.0.1:8080"
-    summary: Where the bot signs in to the server's API. Plain http only to loopback, and never a Tailscale address.
+    summary: Where the bot signs in to the server's API. On a server with HTTPS, the name its certificate carries, such as https://<server name>, since 127.0.0.1 is not on the certificate. Plain http only to loopback, and never a Tailscale address.
   - key: admin_username
     type: string
     default: "slackbot"
