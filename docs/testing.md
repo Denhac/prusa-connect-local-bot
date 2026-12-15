@@ -11,8 +11,8 @@ make check   # gofmt, go vet and every test
 make race    # the same tests under the race detector (needs a C compiler)
 ```
 
-`make release` runs `make check` first. If Go 1.26.11 is not first on `PATH`, add
-`GO=$HOME/sdk/go1.26.11/bin/go`.
+`make release` runs `make check` first. If Go 1.27.5 is not first on `PATH`, add
+`GO=$HOME/sdk/go1.27.5/bin/go`.
 
 | where | what it covers |
 |---|---|
@@ -48,7 +48,7 @@ git diff internal/slack/testdata/
 
 ## On the test server
 
-The test server is a Raspberry Pi running prusa-connect 0.1.0-beta.3, with the module
+The test server is a Raspberry Pi running prusa-connect 0.1.0-beta.4, with the module
 installed from `core.modules_local`.
 - Deploy as the README says.
 - Read the log with `deploy/deploy.sh status rpi@<server>`, or the `journalctl` lines

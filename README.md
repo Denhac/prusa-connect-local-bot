@@ -36,7 +36,7 @@ line for every change.
 
 ## Building
 
-You need Go 1.26.11, the version `go.mod` and the Prusa Connect SDK name.
+You need Go 1.27.5, the version `go.mod` and the Prusa Connect SDK name.
 
 ```shell
 make check     # gofmt, go vet and every test

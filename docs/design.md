@@ -85,8 +85,8 @@ Each was read in the source or checked live on 2026-11-25.
 
 ### The server and its modules
 
-- **Versions.** The test server runs **0.1.0-beta.3** since 2026-12-13 (beta.2 from
-  2026-11-25). Beta.2 added what this design uses:
+- **Versions.** The test server runs **0.1.0-beta.4** since 2026-12-14 (beta.3 from
+  2026-12-13, beta.2 from 2026-11-25). Beta.2 added what this design uses:
   - the event type `device.state.changed`
   - `Device.Ready` and `Device.Accepts`
   - the manifest blocks `routes.public`, `routes.staged` and `routes.headers`
@@ -1055,7 +1055,8 @@ release builds for `linux/arm64` and `linux/amd64`.
 
 ## Build, release and deploy
 
-- **Toolchain:** Go 1.26.11, as the SDK declares: the official build from go.dev.
+- **Toolchain:** the Go the SDK declares, the official build from go.dev: 1.27.5 since
+  the beta.4 SDK (module 0.12.3), 1.26.11 before.
 - `make release` writes `bin/release/<version>/` and a `.tar.gz` of it. The directory
   holds `module.yaml`, `openapi.json`, `slack-bot_linux_arm64`, `slack-bot_linux_amd64`
   (`CGO_ENABLED=0 go build -trimpath`) and `checksums.txt`.
@@ -1098,7 +1099,7 @@ The user commits at each milestone after reviewing it.
 - **No audit channel.** Account actions go to the server's log.
 - **Ownership:** the user owns the Slack app, and the repository is in the denhac
   GitHub organisation.
-- **The Pi runs the newest beta** (beta.3 since 2026-12-13).
+- **The Pi runs the newest beta** (beta.4 since 2026-12-14).
 - **The user commits.** Work stops at milestones for review.
 
 ## Licence

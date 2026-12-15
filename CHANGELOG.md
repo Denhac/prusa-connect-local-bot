@@ -4,7 +4,13 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
-## 0.12.2 - unreleased
+## 0.12.3 - 2026-12-14
+
+- Built against the SDK `v0.1.0-beta.4`, which needs Go 1.27.5, and tested on a
+  prusa-connect 0.1.0-beta.4 server. Nothing the module uses changed, and the state file
+  is written byte for byte as before.
+
+## 0.12.2 - 2026-12-13
 
 - The manifest declares port 443 as well as 8080 for `server_url`. A server that serves
   HTTPS itself is reached at the name on its certificate, on 443. 8080 stays for the
@@ -16,13 +22,13 @@ update.
   Two new troubleshooting rows cover `x509:` and a 404 from the printers' port. The
   test server moved on 2026-12-13.
 
-## 0.12.1 - unreleased
+## 0.12.1 - 2026-12-13
 
 - Built against the SDK `v0.1.0-beta.3`, and tested on a prusa-connect 0.1.0-beta.3
   server. Nothing the module uses changed. Beta.3 names a new backup by its time and
   version alone, such as `20261213T203500Z-0.1.0-beta.3`, and `backup list` shows it so.
 
-## 0.12.0 - unreleased
+## 0.12.0 - 2026-11-28
 
 - `/prusaconnect` alone opens a menu: one choice for each command the person may run
   there, the printer commands only in #bots, and for an admin, "Admin commands…" on a
@@ -33,7 +39,7 @@ update.
   printer pickers, signup, a new password) and its confirm buttons. A window closed
   meanwhile gets the answer as a direct message.
 
-## 0.11.0 - unreleased
+## 0.11.0 - 2026-11-28
 
 - A print's start post in #bots says who started it: "Started by @someone", a Slack
   mention, for a member or a linked admin. An account the bot links to nobody is named
@@ -44,7 +50,7 @@ update.
   (`GET /api/v1/commands/{id}`), signed in as `slackbot`, since who commanded a printer
   is audit the server tells only an admin. Without `admin_password` prints name nobody.
 
-## 0.10.0 - unreleased
+## 0.10.0 - 2026-11-26
 
 - Fewer writes to the Pi's SD card. The status part of the state file is written at once
   only when a post, a thread or an open issue changes; its heartbeat and last-event time
@@ -60,7 +66,7 @@ update.
 - `deploy/deploy.sh backup HOST [DIR]` makes one and copies it off the Pi, readable
   only by you. `docs/operations.md` says how to restore.
 
-## 0.9.1 - unreleased
+## 0.9.1 - 2026-11-26
 
 - A window whose answer was ready at once (such as `jobs` for a printer with no
   prints) could stay at "Working on it…": the answer reached Slack before the
@@ -69,17 +75,17 @@ update.
 - `jobs` reads each printer's history within 5 seconds, and says when it could not
   read one, rather than "no prints".
 
-## 0.9.0 - unreleased
+## 0.9.0 - 2026-11-26
 
 - `jobs` opens a window with a box to tick for each printer, even when there is only
   one, and shows the ticked printers' last prints in it. Typing a printer's name still
   answers at once.
 
-## 0.8.1 - unreleased
+## 0.8.1 - 2026-11-26
 
 - `snap` opens its window even when only one printer has a camera.
 
-## 0.8.0 - unreleased
+## 0.8.0 - 2026-11-26
 
 - `snap` opens a window with a box to tick for each printer that has a camera, and
   posts a fresh picture from each ticked one in #bots. The window says how each went.
@@ -88,7 +94,7 @@ update.
 - `snapshot`, `cam` and `camera` work as `snap`. Help lists them at the end of snap's
   line, with no lines of their own.
 
-## 0.7.0 - unreleased
+## 0.7.0 - 2026-11-26
 
 - `status` opens a window with a box to tick for each printer, showing its state. The
   ticked printers' status replaces the list in the window, or is posted in #bots when
@@ -96,12 +102,12 @@ update.
   answers at once.
 - Windows can hold several fields, and boxes to tick (a menu past 10 choices).
 
-## 0.6.2 - unreleased
+## 0.6.2 - 2026-11-26
 
 - No more limit of 3 signups or password resets per person a day.
 - The new-password window says old sign-ins were logged off, in plain words.
 
-## 0.6.0 - unreleased
+## 0.6.0 - 2026-11-26
 
 - `help` groups the commands under headings, each as code with its summary, and lists
   the admin commands only for a linked admin the server confirms.
@@ -109,7 +115,7 @@ update.
   list of 1,138 written for the module. The window asks the person to change it after
   they sign in, and links to their account page when `public_url` is set.
 
-## 0.5.0 - unreleased
+## 0.5.0 - 2026-11-25
 
 - `admin <who>` makes a member's own account an admin, confirmed with a button. It
   takes a linked admin, a member the bot looks after whose account is an operator,
@@ -122,7 +128,7 @@ update.
 - `password` never sets an admin's password; `lookup` and `whoami` show who is an
   admin the bot made.
 
-## 0.4.0 - unreleased
+## 0.4.0 - 2026-11-25
 
 - The membership sweep, phase 3 of `docs/design.md`. Every `sweep_interval` (default
   daily) it checks each member's page:
@@ -145,17 +151,17 @@ update.
 - `bot` and `GET /status` show the last sweep; `lookup` shows a member's last check
   and when a lapsed account will be deleted.
 
-## 0.3.2 - unreleased
+## 0.3.2 - 2026-11-25
 
 - Passwords the bot makes are 12 characters, down from 24.
 - `snap` in a channel the bot has not been invited to says to invite it.
 
-## 0.3.1 - unreleased
+## 0.3.1 - 2026-11-25
 
 - `snap` logs why it could not get or post a picture, instead of only telling the
   person it failed.
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-11-25
 
 - Accounts, phase 2 of `docs/design.md`. denhac members whose member page shows ACTIVE
   and the "3D Printer User" authorization:

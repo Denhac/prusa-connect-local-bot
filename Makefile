@@ -1,7 +1,7 @@
 # Build, test and package the module.
 #
-# Go must be the version go.mod names (1.26.11). If it is not first on PATH:
-#   make GO=$$HOME/sdk/go1.26.11/bin/go release
+# Go must be the version go.mod names (1.27.5). If it is not first on PATH:
+#   make GO=$$HOME/sdk/go1.27.5/bin/go release
 
 GO        ?= go
 NAME      := slack-bot

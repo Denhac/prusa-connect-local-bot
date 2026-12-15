@@ -8,10 +8,18 @@ new.** `make compat-live` (phase 1) checks the server's part against a running s
 
 ## The prusa-connect server
 
-Tested with **0.1.0-beta.3**, with the SDK `github.com/prusa3d/prusa-connect/sdk
-v0.1.0-beta.3` (module 0.12.1, 2026-12-13). From beta.2 to beta.3 the SDK packages the
+Tested with **0.1.0-beta.4**, with the SDK `github.com/prusa3d/prusa-connect/sdk
+v0.1.0-beta.4` (module 0.12.3, 2026-12-14). From beta.2 to beta.4 the SDK packages the
 module imports only gained fields and manifest keys it does not use, and every server
-route it calls kept its shape. Before 1.0 the server reports breaking changes but does not block
+route it calls kept its shape.
+- **The beta.4 SDK needs Go 1.27.5.** Go 1.27's `encoding/json` writes a type with an
+  `AppendText` method as a string. None of the module's stored types has one: the state
+  file encodes byte for byte as it did under Go 1.26.11, and the Block Kit golden files
+  are unchanged.
+- **Beta.4 refuses a module instance the `manager` grant on a printer,** so a module
+  cannot read who sent a command. The module never could; it reads that as `slackbot`.
+- **Module routes answer as inert documents** since beta.4, with a policy that runs no
+  script. The `/link` page is plain text, so it is unaffected. Before 1.0 the server reports breaking changes but does not block
 them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 
 ### The module wire (`internal/app`)

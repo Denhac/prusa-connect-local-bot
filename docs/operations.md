@@ -96,7 +96,8 @@ The server writes more than the bot, mostly its access-control database
 - its configuration, with every module's settings **in plain text**: the Slack
   tokens and the `slackbot` password among them (the server keeps them so in
   `config.d/resources.json`)
-- its databases, the local accounts and their password hashes among them
+- its databases, the local accounts and their password hashes among them, and since
+  beta.4 the print history
 - every module's data directory, this bot's `state.json` and `audit.log` included
 
 The server keeps the last 5, on the Pi, in
@@ -281,10 +282,16 @@ Both settings take effect when saved; the module restarts on its own. Run
   the README. If the new version does not start within a minute, the server goes back
   by itself.
 - **To go back by hand:** push the older release from a checkout,
-  `deploy/deploy.sh push rpi@<server> bin/release/<version>`, then choose it on the
-  Extensions page. On the server, `deploy.sh` also keeps the release it replaced, as
-  `/var/lib/prusa-connect/modules-local/slack-bot.previous`. The testing checklist
-  includes a downgrade; run it before relying on one.
+  `deploy/deploy.sh push rpi@<server> bin/release/<version>`, then install it. Since
+  beta.4 the server refuses an older release than the one installed
+  (`MODULE_DOWNGRADE_REFUSED`) unless the install allows a downgrade: `POST
+  /api/v1/modules` with `"allow_downgrade": true` and `version` set to the older one.
+  0.12.3 to 0.12.1 and back was tested this way on beta.4; the state file carried over
+  both ways. On the server, `deploy.sh` also keeps the release it replaced, as
+  `/var/lib/prusa-connect/modules-local/slack-bot.previous`.
+- **An install comes only from a release the server lists** since beta.4: the
+  `core.modules_local` folder that `deploy.sh push` fills, the modules folder's
+  `index.json`, or the marketplace. `from` must name that folder.
 - **The state file has been schema 2 since 0.3.0.** Going back to a release before
   0.3.0 is not supported.
 
