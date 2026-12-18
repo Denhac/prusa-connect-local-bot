@@ -239,6 +239,7 @@ Each was read in the source or checked live on 2026-11-25.
 | D15 | Camera stills from the **Pi camera API v1** | No camera read on the wire, and that API was built for this | Server periodic capture, which writes a file per interval with no retention |
 | D16 | State in **one JSON file in the data directory**, written atomically | Always present, small and readable | The record store, or a database |
 | D17 | **Admins can make a member's own account an admin** (0.5.0), confirmed with a button like `suspend`. The bot can take admin only from accounts it made admin, and turning such an account off ends the admin | The user asked for it (2026-11-25), and chose the member's own account, undo by the bot, and a button | A second admin account per person. A confirmation signed in on the server, which a hijacked Slack session cannot give |
+| D18 | **Admins can lock a printer** (0.13.0): the bot writes the server's own block, `device:<id>#blocked@user:<id>`, for every account that could use it, and remembers which it wrote | The user asked for it (2026-12-17), from the admin menu, to keep printers for classes and maintenance. A block is the server's only deny on one printer, and it beats any role an org gives. The server has no lock, no group API and no device-group API | A role change for everyone (it would touch every printer). A guard that stops prints after they start (racy, and blind while the bot is down) |
 
 ## Architecture
 
@@ -318,6 +319,11 @@ type Chat interface {           // internal/slack
 type StillSource interface {    // internal/camera
     Still(ctx, deviceID string, fresh bool) (JPEG, error)
 }
+type Blocks interface {         // internal/serverhttp, signed in as slackbot (0.13.0)
+    Blocked(ctx, printer string) ([]string, error)          // account ids a block on it names
+    Block(ctx, printer string, a Account) (wrote bool, err error) // 201 → true, 200 → false. Never an admin
+    Unblock(ctx, printer, id string) error                  // 204 either way
+}
 type Senders interface {        // internal/serverhttp, signed in as slackbot (0.11.0)
     Sender(ctx, commandID string) (accountID string, err error) // "" when no account sent it
 }
@@ -344,6 +350,7 @@ One `errgroup`, cancelled by `plugin.shutdown`, SIGTERM or SIGINT.
 | poster | the single outbound queue, at about one message a second per channel |
 | commands | one goroutine per command, at most 8 at once, each with a timeout. Account work is handed to the writer |
 | account writer | **the only code that changes accounts.** It works through the journal one entry at a time |
+| locks | every 5 minutes, while a printer is locked: keeps each lock's blocks in step with the account list, and finishes a lock or an unlock a crash cut short. Holds the writer's lock (0.13.0) |
 | sweep | looks every hour: a full pass every `sweep_interval`, rechecks, deletions. It reads the member pages without the writer's lock, then takes it to apply |
 
 **On shutdown:** flush the state file (its times are otherwise written every 10 minutes), close the
@@ -388,6 +395,8 @@ linked admin the server confirms (0.6.0).
 | `suspend <@user\|username> [reason]` | admins | confirm, then suspend. With no argument, it lists the suspensions |
 | `unsuspend <@user\|username>` | admins | confirm, then lift |
 | `lookup <@user\|username\|member code>` | admins | ephemeral: the member record behind any of the three (see "Lookup") |
+| `lock [printer] [reason]` | admins | confirm, then lock: only admins can use the printer (see "Locking printers"). Alone, a window with a box for each printer, which is what the admin menu opens |
+| `unlock [printer]` | admins | confirm, then unlock. Alone, a window with a box for each locked printer |
 | `bot` | anyone | the module's health |
 
 **The menu (0.12.0).** `/prusaconnect` alone opens a window, `internal/domain/menu.go`:
@@ -486,7 +495,7 @@ plus issue reason.
 |---|---|---|
 | **admin** | holds the `admin` role, and was made so by hand | read it, and recognise its owner through `link`. Never change it. Each change re-reads the role first |
 | **member** | created by the bot, or claimed through `link`, and recorded in the state file | everything below |
-| **drift** | anything else: a non-admin account the bot neither made nor had claimed | log it once a day, and never touch it |
+| **drift** | anything else: a non-admin account the bot neither made nor had claimed | log it once a day, and never change it. A lock blocks it on the locked printer unless it is a viewer (0.13.0) |
 
 A member is keyed by its denhac member code. It records the Slack user, the account
 id, the username, and how it arrived (`created` or `claimed`).
@@ -735,6 +744,76 @@ through the writer:
 
 The admin's answer confirms each step. An audit line is logged.
 
+### Locking printers (admin only, 0.13.0)
+
+**Why it exists:** an admin keeps a printer for a class or for maintenance (the user,
+2026-12-17: "lock/unlock [printer name]", from the admin menu). While a printer is
+locked, only admins can use it on the printer server.
+
+**The mechanism is the server's own.** The server has no lock and no maintenance
+state for a printer, and no HTTP route for groups or device groups. What it has is a
+block (`srv:internal/authz/doc.go`): a tuple `device:<id>#blocked@<subject>`, written
+with `POST /api/v1/grants/device/{id}`, that "removes the role layer entirely, so one
+deny covers every action". It beats an org role (`srv:internal/authz/lockout_test.go`,
+`TestABlockOnTheCallerIsRefusedEvenWhenAnOrgConfersTheirAccess`), so a member who is an
+operator through the org loses the printer. A block confers nothing, so the bot's admin
+account may write it for anyone it outranks (`mayRemove` in `srv:internal/authz/grant.go`),
+and the graph is read on every request, so it holds at once for live sessions, app
+tokens and slicers. The web app writes the same tuple from a printer's Printer tab.
+
+**What a block does, plainly.** It takes away observe as well as operate: the person
+no longer sees the printer, or its camera, in the web app. Nothing narrower exists. A
+print running when the lock is written goes on. The printer's own screen, its USB
+port, and its own web page if PrusaLink is on there, are outside the server, and a lock
+does not reach them; a sign on the printer does.
+
+**Who is blocked** (`lockable` in `internal/domain/locks.go`):
+- every member account the bot looks after, in any state, so turning one on again
+  needs no new block
+- every other account that is not a viewer (drift operators)
+- never an admin, never the bot's own account, and not a viewer the bot does not look
+  after, such as a display's, which cannot print anyway
+
+The adapter refuses an admin account and the bot's own as well, because the server
+would let an admin block another admin.
+
+**Steps.** `lock` is confirmed with a button and checked with `access.check` at the
+command and at the click, like `suspend`. Then, under the writer's lock:
+1. Write the lock record (printer id, name, admin, reason, time) to the state file.
+2. Read the account list, which must hold the bot's own account, and the blocks on
+   the printer.
+3. Save the ids about to be blocked under `writing`, then write each block. A write
+   answered 201 is the bot's, recorded under `blocked`. One answered 200, or a block
+   the printer already had, was written by hand and is not.
+4. Post the lock in #bots ("Locked by" and the admin), so members know why the printer
+   left their list. `status` shows it as "locked for admins".
+
+`unlock` marks the record `lifting`, withdraws every block under `blocked`, and drops
+the record once none is left. A block written by hand outlives any lock.
+
+**Kept in step.** After each account change the bot makes (signup, claim, `admin`,
+`unadmin`), and every 5 minutes while a lock exists, each lock is compared with the
+account list and the printer's blocks:
+- an account that should be blocked and is not gets a block: one signed up or claimed
+  while locked, one no longer an admin, an operator made by hand
+- a block of the bot's on an account that should not have one is withdrawn: one made
+  an admin, one deleted (the server keeps a deleted account's grants)
+- **a block of the bot's that is gone was lifted by hand** by an admin on the printer's
+  page. It goes under `allowed` and is not written again until the unlock. That is how
+  one person, such as a class's teacher, keeps a locked printer, with no Slack command.
+  Every block of the bot's gone at once (two or more) is a server that lost them, such
+  as a partial restore, and they are written again.
+- ids under `writing` after a crash are the bot's if the server holds them
+
+A failed call leaves the record, and the next look finishes it. A list without the
+bot's own account changes nothing, because it would otherwise lift every block.
+
+**The sweep's report** of grants written by hand on single printers leaves out the
+bot's own blocks.
+
+**Not built** (the user asked for the core only): a lock that ends by itself at a
+time, and naming in Slack who keeps a locked printer.
+
 ### The sweep
 
 Built in 0.4.0 (`internal/domain/sweep.go`). It never reacts to Slack, and it sends
@@ -827,6 +906,8 @@ left alone until it is finished.
     account that holds admin, and the service calls it only for one it made admin.
     The bot never sets an admin's password, and never touches its own account.
   - Deletion happens only in the sweep, after 90 days lapsed.
+  - It writes a block only for a linked admin's confirmed `lock`, never on an admin
+    account or its own, and `unlock` withdraws only the blocks it wrote (0.13.0).
   - Every change is journaled and logged, and the server logs every action of
     `slackbot`.
 - **If sign-in fails** (401, or 429 `LOGIN_LIMITED`), account work stops. `bot` and every
@@ -942,6 +1023,8 @@ fields at the top level) is read and converted.
               "via": "created", "based_on": "Example User", "since": "…", "state": "on",
               "failed_checks": ["…"], "lapsed_at": null}},
   "suspensions": {"ABCD": {"by": "U0ADMIN", "reason": "…", "at": "…"}},
+  "locks": {"<printer id>": {"name": "MK4S Blue", "by": "U0ADMIN", "by_name": "…", "reason": "…",
+            "at": "…", "blocked": {"<account id>": "exampleuser"}, "allowed": {}}},
   "admins": {"U0ADMIN": {"subject": "user:…", "linked": "…"}},
   "journal": [{"id": "…", "op": "suspend", "account_id": "…", "step": 1, "at": "…"}],
   "job_threads": {"<job id>": {"channel": "C…", "ts": "…", "posted": ["started"]}},

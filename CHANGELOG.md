@@ -4,6 +4,34 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.13.0 - 2026-12-17
+
+- Admins can lock printers, to keep them for a class or for maintenance:
+  `/prusaconnect lock <printer> [reason]` and `/prusaconnect unlock <printer>`, each
+  confirmed with a button. Alone, each opens a window with a box to tick for each
+  printer, and both are on the admin page of the `/prusaconnect` menu.
+- A lock writes the server's own block on that printer (`device:<id>#blocked`) for
+  every account that could use it: each member account the bot looks after, in any
+  state, and any other account that is not a viewer. Admins and the bot's own account
+  are never blocked. A blocked account loses the printer from its list, and can send
+  it nothing, through the web app, an app token or a slicer. A print already running
+  goes on, and the printer's own screen and USB port are not reached.
+- The bot keeps a lock in step: an account made while the printer is locked is
+  blocked at once, one made an admin is let through, and changes made by hand on the
+  server are taken in within 5 minutes. A block an admin lifts by hand on the printer's
+  page stays lifted until the unlock, which is how one person, such as a class's
+  teacher, keeps a locked printer.
+- `unlock` withdraws only the blocks the bot wrote, so a block written by hand
+  outlives a lock. A lock or unlock cut short by a crash or a server error is finished
+  at the next look.
+- A lock and an unlock are posted in #bots with who did it and the reason, `status`
+  shows a locked printer as "locked for admins", and the sweep's report of grants
+  written by hand leaves out the bot's own blocks.
+- No new permission: the blocks are written as the bot's admin account, like the
+  account changes. The state file keeps the locks under `accounts.locks`, and an older
+  version reads the file and ignores them (unlock first before going back: an older
+  version cannot lift them).
+
 ## 0.12.3 - 2026-12-14
 
 - Built against the SDK `v0.1.0-beta.4`, which needs Go 1.27.5, and tested on a

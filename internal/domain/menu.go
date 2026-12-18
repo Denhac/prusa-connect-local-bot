@@ -74,7 +74,7 @@ func (b *Bot) menuWindow(channel string, admin, admins bool) Modal {
 	if !admins {
 		if admin {
 			choices = append(choices, Choice{Value: menuAdmins, Label: "Admin commands…",
-				Detail: "Suspend, look up, make admins, back up."})
+				Detail: "Suspend, look up, make admins, lock printers, back up."})
 		}
 
 		if !b.inBots(channel) && b.cfg.StatusChannel != "" {

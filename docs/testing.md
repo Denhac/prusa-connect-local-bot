@@ -16,7 +16,7 @@ make race    # the same tests under the race detector (needs a C compiler)
 
 | where | what it covers |
 |---|---|
-| `internal/domain` | the commands, the help text, the notification reducer, signup, password, link, suspend, admin, the journal and recovery, and the sweep. Fakes for every port, and a clock the test moves |
+| `internal/domain` | the commands, the help text, the notification reducer, signup, password, link, suspend, admin, locks, the journal and recovery, and the sweep. Fakes for every port, and a clock the test moves |
 | `internal/slack` | Block Kit rendering against golden files, the runner, the poster, profile reads |
 | `internal/serverhttp` | the sign-in and the account, camera and grant routes, against a fake server in the shape of 0.1.0-beta.2, which beta.3 kept. It checks that no admin account and not the bot's own is changed |
 | `internal/verify` | the denhac page parser and the profile reading, against made-up pages in `testdata/denhac/` |
@@ -141,6 +141,28 @@ line says what to do, then what must happen.
       appears only in the window.
 - [ ] Crash recovery: restart the server just after confirming a suspend. After the
       start the account is a viewer, and the journal is empty.
+
+### Locking printers (0.13.0)
+
+Use a test member account and a printer nobody is printing on.
+
+- [ ] `lock <printer> testing` as a member: refused.
+- [ ] As an admin, `lock <printer> testing`, then confirm. #bots gets "🔒 … is locked:
+      testing" with your name. The printer's Printer tab in the web app lists a block
+      for each member account, none for an admin or `slackbot`.
+- [ ] Signed in as the member: the printer is gone from their list, and a print sent to
+      it from PrusaSlicer is refused. An admin still sees and uses it.
+- [ ] In #bots, `status` shows it "locked for admins: testing".
+- [ ] A new member's `signup` while it is locked: their account is blocked at once.
+- [ ] Lift one member's block by hand on the Printer tab. After 5 minutes it is still
+      lifted, and the log has a `lock: an admin lifted a block` line.
+- [ ] Write a block by hand for another account first, then `unlock <printer>` and
+      confirm. #bots gets "🔓 … is unlocked". Every block the bot wrote is gone; the
+      hand-written one stays.
+- [ ] `/prusaconnect` menu, Admin commands…, lock: the window lists the printers and
+      locks the ticked ones. unlock: the window lists only the locked ones.
+- [ ] Crash recovery: restart the server just after confirming a lock. Within a few
+      minutes of the start, every member account is blocked.
 
 ### Files and backups
 

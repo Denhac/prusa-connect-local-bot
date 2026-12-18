@@ -76,7 +76,7 @@ func TestTheMenuShowsWhatThePersonMayRun(t *testing.T) {
 	b.Interact(context.Background(), Interaction{User: "UADMIN", Callback: menuPick, ModalID: "V1", Meta: bots,
 		Picked: map[string][]string{"command": {menuAdmins}}}, ui)
 
-	if got := values(ui.last()); !slices.Equal(got, []string{"suspend", "unsuspend", "lookup", "admin", "unadmin", "backup"}) {
+	if got := values(ui.last()); !slices.Equal(got, []string{"suspend", "unsuspend", "lookup", "admin", "unadmin", "lock", "unlock", "backup"}) {
 		t.Errorf("the admin page lists %v", got)
 	}
 }

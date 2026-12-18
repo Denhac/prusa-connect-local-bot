@@ -171,10 +171,11 @@ func (s *AccountsService) SweepOnce(ctx context.Context) SweepResult {
 	s.mu.Lock()
 	held := s.apply(ctx, now, full, checks, &res)
 	lastFull := s.st.Sweep.Last
+	own := s.ownBlocks()
 	s.mu.Unlock()
 
 	if full {
-		s.reportGrants(ctx, held)
+		s.reportGrants(ctx, held, own)
 	}
 
 	s.pending.Lock()
@@ -557,8 +558,9 @@ func (s *AccountsService) drift(accounts []Account) int {
 }
 
 // reportGrants logs grants written by hand on single printers for member
-// accounts, without the lock. They are never touched.
-func (s *AccountsService) reportGrants(ctx context.Context, held []Account) {
+// accounts, without the lock. They are never touched. own are the blocks the
+// bot wrote for locks, which are not reported.
+func (s *AccountsService) reportGrants(ctx context.Context, held []Account, own map[string]map[string]bool) {
 	for _, a := range held {
 		grants, err := s.cfg.Accounts.DirectGrants(ctx, a.ID)
 		if err != nil {
@@ -566,6 +568,8 @@ func (s *AccountsService) reportGrants(ctx context.Context, held []Account) {
 
 			return
 		}
+
+		grants = slices.DeleteFunc(slices.Clone(grants), func(g string) bool { return own[a.ID][g] })
 
 		if len(grants) > 0 {
 			s.log.Info("sweep: a member account has grants written by hand on single printers, left alone",

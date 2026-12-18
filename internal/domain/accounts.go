@@ -49,6 +49,9 @@ type AccountsConfig struct {
 	// Backups are the server's own backups, for the backup command. Nil
 	// turns the command off.
 	Backups Backups
+	// Blocks are the server's blocks on single printers, for lock and
+	// unlock. Nil turns them off.
+	Blocks Blocks
 }
 
 // AccountsService is the account half of the bot.
@@ -65,8 +68,9 @@ type AccountsService struct {
 	tries   map[string]int
 	confirm map[string]confirmation
 
-	lastSweep *SweepResult // the last pass, for SweepStatus
-	lastFull  time.Time    // when the last full pass began
+	lastSweep *SweepResult    // the last pass, for SweepStatus
+	lastFull  time.Time       // when the last full pass began
+	locks     map[string]Lock // a copy of the locks, for LockOf
 }
 
 type linkAsk struct {
@@ -81,7 +85,21 @@ type linkCode struct {
 
 type confirmation struct {
 	op, code, reason, admin string
-	expires                 time.Time
+	// name is what the button is about, such as a printer's name.
+	name    string
+	expires time.Time
+}
+
+// ask keeps a confirmation for a button, and answers the button's value.
+func (s *AccountsService) ask(c confirmation) string {
+	token := randomToken(16)
+	c.expires = s.cfg.Now().Add(confirmFor)
+
+	s.pending.Lock()
+	s.confirm[token] = c
+	s.pending.Unlock()
+
+	return token
 }
 
 // NewAccountsService picks up a saved state.
@@ -98,15 +116,24 @@ func NewAccountsService(cfg AccountsConfig, st MembersState) *AccountsService {
 		st.Admins = map[string]*AdminLink{}
 	}
 
-	return &AccountsService{
+	if st.Locks == nil {
+		st.Locks = map[string]*Lock{}
+	}
+
+	s := &AccountsService{
 		cfg: cfg, log: cfg.Log.With("component", "audit"), st: st,
 		asks: map[string]linkAsk{}, codes: map[string]*linkCode{}, tries: map[string]int{},
 		confirm:   map[string]confirmation{},
 		lastSweep: st.Sweep.Result, lastFull: st.Sweep.Last,
 	}
+	s.publishLocks()
+
+	return s
 }
 
 func (s *AccountsService) save() {
+	s.publishLocks()
+
 	if err := s.cfg.Save(s.st); err != nil {
 		s.log.Error("could not save the member records", "error", err)
 	}
@@ -441,6 +468,7 @@ func (s *AccountsService) create(ctx context.Context, ui UI, id string, r Reques
 	}
 
 	s.save()
+	s.keepLocks(ctx) // a locked printer is locked for the new account too
 	s.log.Info("account created", "account", acct.Username, "slack", r.User, "replaced", old != "")
 
 	w := Modal{
@@ -831,6 +859,7 @@ func (s *AccountsService) link(ctx context.Context, slack string, lc *linkCode) 
 		BasedOn: m.DisplayName, Since: s.cfg.Now(), Qualified: s.cfg.Now(),
 	}
 	s.save()
+	s.keepLocks(ctx) // blocked on locked printers before it can print
 
 	if err := s.cfg.Accounts.SetRole(ctx, acct.ID, RoleOperator); err != nil {
 		s.log.Warn("claim: could not set the role; the journal keeps trying", "account", acct.Username, "error", err)
@@ -1500,6 +1529,7 @@ func (s *AccountsService) MakeAdminConfirm(ctx context.Context, it Interaction, 
 	s.elevated(rec, acct, it.User)
 	s.end(opElevate, c.code)
 	s.save()
+	s.keepLocks(ctx) // an admin may use a locked printer
 	s.log.Info("made admin", "by", it.User, "member", rec.Username, "slack", rec.Slack)
 	_ = ui.Respond(ctx, say(rec.Username+" is an admin now. Their Slack user can use the admin commands."))
 }
@@ -1576,6 +1606,7 @@ func (s *AccountsService) UnadminConfirm(ctx context.Context, it Interaction, ui
 
 	s.unelevated(rec)
 	s.save()
+	s.keepLocks(ctx) // no longer an admin: locked out of locked printers
 	s.log.Info("admin taken away", "by", it.User, "member", rec.Username)
 	_ = ui.Respond(ctx, say(rec.Username+" is an operator again."))
 }

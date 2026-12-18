@@ -43,7 +43,7 @@ import (
 // version is the manifest's version: manifest_test.go holds them together.
 const (
 	Name    = "slack-bot"
-	Version = extension.Version("0.12.3")
+	Version = extension.Version("0.13.0")
 )
 
 // Namespace is where the server mounts the module's routes: the module path
@@ -312,6 +312,7 @@ func (m *module) configure(ctx context.Context, sent settings.Sent, grants wirer
 			accounts.Recover(background)
 			accounts.RunSweeps(background)
 		})
+		wg.Go(func() { accounts.RunLocks(background) })
 	}
 
 	go func() {
@@ -355,6 +356,7 @@ func (m *module) newAccounts(
 		Access: m.access, Directory: profiles, BotAccount: values.AdminUsername, LinkURL: link, AccountURL: account,
 		Now: m.now, Save: state.SaveAccounts, Log: auditLog,
 		Backups: serverhttp.NewBackups(session),
+		Blocks:  serverhttp.NewBlocks(session, values.AdminUsername),
 		Sweep: domain.SweepConfig{
 			Interval: values.SweepInterval, MaxChanges: values.SweepMaxChanges, DeleteAfter: values.DeleteAfter,
 		},

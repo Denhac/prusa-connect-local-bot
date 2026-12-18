@@ -119,6 +119,8 @@ type MembersState struct {
 	Journal []*JournalEntry `json:"journal,omitempty"`
 	// Sweep is where the membership sweep stands.
 	Sweep SweepState `json:"sweep,omitzero"`
+	// Locks are the printers an admin locked, by printer id.
+	Locks map[string]*Lock `json:"locks,omitempty"`
 }
 
 // MemberRecord is one member's account.

@@ -33,6 +33,8 @@ in the [README](../README.md#deploying), the settings are in its
   it made admin.
 - It never changes an admin account made by hand. It never changes its own account
   (`slackbot`), and never sets an admin's password.
+- On a printer an admin locks, it blocks every account but the admins (see
+  [Locking printers](#locking-printers)). `unlock` lifts only the blocks it wrote.
 - Every change is an audit line naming the account, and the admin when an admin asked.
   There is no audit channel in Slack.
 
@@ -186,6 +188,9 @@ the admin commands only once you are linked.
 | Turn someone off at once, for a safety issue | `suspend @someone <reason>`. They stay a viewer while denhac still says ACTIVE, until you `unsuspend` them |
 | See who is suspended | `suspend` alone |
 | Make a member an admin, and take it back | `admin @someone`, `unadmin @someone` |
+| Keep a printer for a class or for maintenance | `lock <printer> [reason]`, or `lock` alone to tick printers; see [Locking printers](#locking-printers) |
+| Let members use it again | `unlock <printer>`, or `unlock` alone |
+| See which printers are locked | `lock` alone, or `status` in #bots |
 
 **A typed `@mention` reaches the bot as plain text** unless the slash command has
 "Escape channels, users, and links" switched on (`should_escape` in the app manifest).
@@ -201,6 +206,36 @@ takes it in:
 - **Made admin:** the bot stops managing the account.
 - **Set to viewer:** the bot keeps it as a suspension "by an admin on the server".
 - **Set back to operator while suspended or lapsed:** the bot sets it to viewer again.
+
+## Locking printers
+
+`/prusaconnect lock <printer> [reason]` keeps a printer for admins: for a class, or while
+it is being fixed. It asks for a click, then posts in #bots that the printer is locked,
+by whom and why. `/prusaconnect unlock <printer>` gives it back. Both are on the admin
+page of the `/prusaconnect` menu, as windows with a box to tick for each printer. The
+printer's name can be typed in part, such as `lock mk4s blue nozzle swap`.
+
+**What members see.** The printer leaves their printer list in the web app, camera
+included, and they can send it nothing: no print, from the web app, a slicer or an app
+token. In #bots, `status` shows it as "locked for admins". Admins see and use it as
+before.
+
+**What a lock does not do.**
+- It does not stop a print that is running. Stop it on the printer or in the web app.
+- It does not reach the printer itself: its screen, its USB port, or its own web page
+  if PrusaLink is on there. Put a sign on the printer.
+
+**Letting one person keep it,** such as a class's teacher who is not an admin: open the
+printer in the web app, Printer tab, and lift that person's block by hand. The bot sees
+it within 5 minutes and leaves it lifted until the printer is unlocked.
+
+**How it works.** The bot writes the server's own block on that printer for each
+member account, and for any other account that is not an admin or a viewer. The web app
+shows them on the printer's Printer tab and on each person's page. An account made or
+claimed while the printer is locked is blocked at once; one made an admin is let
+through. Changes made by hand are taken in within 5 minutes. `unlock` lifts only the
+blocks the bot wrote, so a block an admin wrote by hand stays. Every lock and unlock is
+an audit line (`printer locked`, `printer unlocked`).
 
 ## The membership sweep
 
@@ -294,6 +329,9 @@ Both settings take effect when saved; the module restarts on its own. Run
   `index.json`, or the marketplace. `from` must name that folder.
 - **The state file has been schema 2 since 0.3.0.** Going back to a release before
   0.3.0 is not supported.
+- **Unlock every printer before going back to a release before 0.13.0.** An older
+  release keeps the locks in the state file but does not read them, so it cannot lift
+  their blocks. Otherwise lift them by hand on each printer's Printer tab.
 
 ## When something is wrong
 
@@ -309,4 +347,6 @@ Both settings take effect when saved; the module restarts on its own. Run
 | "Linking is off: the module's public_url is not set" | `link` needs the address people open the server at | set `public_url` |
 | `signup` says the bot "cannot check your membership" | denhac.org or Slack did not answer, or the member page's layout changed | try later. If it lasts, see whether the page changed (`internal/verify`) |
 | `bot`: the sweep says "no member checked qualifies…" | the breaker held a full sweep | look at a member page by hand. If the authorization was renamed, set `verify.authorization` |
+| `lock` says the bot "could not block every account on it yet" | the server refused a block, or the account list could not be read | nothing: the bot tries again every 5 minutes. If it lasts, the log's `lock:` lines say why |
+| A member still sees a locked printer | they are an admin, a block was lifted by hand, or their account was made in the last 5 minutes | look at the printer's Printer tab in the web app |
 | `snap`: "no camera set up" | no camera on the server for that printer, and no `cameras` override | add the camera on the server |

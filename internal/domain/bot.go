@@ -113,6 +113,8 @@ func (b *Bot) handlers() map[string]handler {
 		"backup": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, ui UI) Message {
 			return a.Backup(ctx, r, args, ui)
 		}),
+		"lock":   b.accounts(b.lock),
+		"unlock": b.accounts(b.unlock),
 	}
 }
 
@@ -163,6 +165,14 @@ func (b *Bot) Interact(ctx context.Context, it Interaction, ui UI) {
 	}
 
 	switch {
+	case it.Action == "lock-confirm":
+		b.lockConfirm(ctx, a, it, ui)
+	case it.Action == "unlock-confirm":
+		b.unlockConfirm(ctx, a, it, ui)
+	case it.Callback == lockPick:
+		b.lockPicked(ctx, a, it, ui)
+	case it.Callback == unlockPick:
+		b.unlockPicked(ctx, a, it, ui)
 	case it.Action == "link-confirm":
 		a.LinkConfirm(ctx, it, ui)
 	case it.Action == "suspend-confirm":
@@ -430,13 +440,32 @@ func (b *Bot) statusPicked(ctx context.Context, it Interaction, ui UI) {
 // statusLine is one printer in a word or two: its state, its print and its
 // heaters.
 func (b *Bot) statusLine(ctx context.Context, p Printer) string {
+	locked := ""
+
+	if b.cfg.Accounts != nil {
+		if l, ok := b.cfg.Accounts.LockOf(p.ID); ok && !l.Lifting {
+			locked = "🔒 locked for admins"
+			if l.Reason != "" {
+				locked += ": " + l.Reason
+			}
+		}
+	}
+
 	if !p.Connected {
+		if locked != "" {
+			return "offline · " + locked
+		}
+
 		return "offline"
 	}
 
 	parts := []string{strings.ToLower(p.State)}
 	if p.State == "" {
 		parts[0] = "online"
+	}
+
+	if locked != "" {
+		parts = append(parts, locked)
 	}
 
 	if current, _, err := b.cfg.Fleet.Jobs(ctx, p.ID); err == nil && current != nil {

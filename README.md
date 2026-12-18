@@ -11,6 +11,8 @@ What it does, when finished:
   their account on the printer server, and resets its password, with `/prusaconnect`.
   Former members are turned to viewer, then removed after 90 days. Admins can suspend
   an account.
+- **Locked printers:** an admin locks a printer for a class or for maintenance, and
+  only admins can use it on the printer server until it is unlocked.
 
 [`docs/design.md`](docs/design.md) is the design. [`docs/compat.md`](docs/compat.md)
 lists what the module relies on from the server, Slack and the Pi cameras.
@@ -26,7 +28,8 @@ printers waiting for a person, and printers that drop off mid-print to #bots.
 - **In #bots:** `status`, `jobs` and `snap`.
 - **For denhac members:** `signup`, `password`, `whoami` and `link`.
 - **For admins:** `suspend`, `unsuspend`, `lookup`, and `admin` and `unadmin`, which
-  make a member's own account an admin and take it back.
+  make a member's own account an admin and take it back. `lock` and `unlock` keep a
+  printer for admins.
 
 A daily sweep (configurable) checks every member's page. Two failed checks at least 20 hours
 apart turn the account to viewer, and an account lapsed for 90 days is deleted. It
