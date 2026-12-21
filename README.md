@@ -26,7 +26,7 @@ printers waiting for a person, and printers that drop off mid-print to #bots.
   command can also be typed.
 - **For everyone:** `/prusaconnect help` and `bot`.
 - **In #bots:** `status`, `jobs` and `snap`.
-- **For denhac members:** `signup`, `password`, `whoami` and `link`.
+- **For denhac members:** `signup`, `password`, `whoami` (also `refresh`) and `link`.
 - **For admins:** `suspend`, `unsuspend`, `lookup`, and `admin` and `unadmin`, which
   make a member's own account an admin and take it back. `lock` and `unlock` keep a
   printer for admins.

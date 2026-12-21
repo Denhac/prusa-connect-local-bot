@@ -148,6 +148,10 @@ type MemberRecord struct {
 	// take admin from. Turning the account off ends it.
 	Elevated   time.Time `json:"elevated,omitzero"`
 	ElevatedBy string    `json:"elevated_by,omitempty"`
+	// Holds are the authorizations beyond an account's that some printer
+	// needs, by name, which the member's page listed (0.14.0). Only those a
+	// printer_authorizations rule names are kept.
+	Holds map[string]*Hold `json:"holds,omitempty"`
 }
 
 // turnedOn is a record whose account is an operator again, for a person a

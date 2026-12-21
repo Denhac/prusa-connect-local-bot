@@ -56,6 +56,9 @@ type Sent struct {
 	AdminPassword secret.Secret     `json:"admin_password"`
 	PublicURL     string            `json:"public_url"`
 	Verify        *verify.Config    `json:"verify"`
+	// PrinterAuthorizations are the printers that need an authorization
+	// beyond an account's, by printer name or id.
+	PrinterAuthorizations map[string]string `json:"printer_authorizations"`
 	// The sweep. Durations arrive as text, as time.ParseDuration reads them.
 	SweepInterval   string `json:"sweep_interval"`
 	SweepMaxChanges *Count `json:"sweep_max_changes"`
@@ -116,6 +119,10 @@ type Values struct {
 	PublicURL string
 	// Verify is where the membership facts are.
 	Verify verify.Config
+	// PrinterAuthorizations are the printers that need an authorization
+	// beyond Verify.Authorization, such as "Multi Tool 3D Printer User", by
+	// printer name or id, trimmed.
+	PrinterAuthorizations map[string]string
 	// SweepInterval is how often every member is checked; zero is off.
 	SweepInterval time.Duration
 	// SweepMaxChanges is the most accounts turned off, and the most deleted,
@@ -174,6 +181,11 @@ func Read(sent Sent) (Values, error) {
 		verifyConfig = mergeVerify(verifyConfig, *sent.Verify)
 	}
 
+	printerAuth, err := printerAuthorizations(sent.PrinterAuthorizations, verifyConfig.Authorization)
+	if err != nil {
+		return Values{}, err
+	}
+
 	interval, err := duration("sweep_interval", sent.SweepInterval, DefaultSweepInterval, minSweepInterval,
 		"0 turns the sweep off, 24h is daily and 720h about monthly")
 	if err != nil {
@@ -200,7 +212,7 @@ func Read(sent Sent) (Values, error) {
 		SlackBotToken: sent.SlackBotToken, SlackAppToken: sent.SlackAppToken, StatusChannel: sent.StatusChannel,
 		AllowGuests: sent.AllowGuests, Cameras: sent.Cameras, IssueReasons: sent.IssueReasons,
 		ServerURL: sent.ServerURL, AdminUsername: sent.AdminUsername, AdminPassword: sent.AdminPassword,
-		PublicURL: strings.TrimRight(sent.PublicURL, "/"), Verify: verifyConfig,
+		PublicURL: strings.TrimRight(sent.PublicURL, "/"), Verify: verifyConfig, PrinterAuthorizations: printerAuth,
 		SweepInterval: interval, SweepMaxChanges: maxChanges, DeleteAfter: deleteAfter,
 	}, nil
 }
@@ -220,6 +232,36 @@ func duration(key, text string, fallback, least time.Duration, hint string) (tim
 	}
 
 	return d, nil
+}
+
+// printerAuthorizations checks the printers that need another
+// authorization: each names a printer and an authorization, no printer twice
+// in two cases, and never the authorization every account needs already.
+func printerAuthorizations(sent map[string]string, base string) (map[string]string, error) {
+	out := make(map[string]string, len(sent))
+
+	for printer, authorization := range sent {
+		printer, authorization = strings.TrimSpace(printer), strings.TrimSpace(authorization)
+
+		switch {
+		case printer == "" || authorization == "":
+			return nil, fmt.Errorf("%w: printer_authorizations maps a printer's name or id to the authorization it needs, "+
+				"such as {\"XL Multi\": \"Multi Tool 3D Printer User\"}", ErrInvalid)
+		case strings.EqualFold(authorization, base):
+			return nil, fmt.Errorf("%w: printer_authorizations gives %q the authorization %q, which every account needs already. "+
+				"Name only the printers that need another", ErrInvalid, printer, authorization)
+		}
+
+		for other := range out {
+			if strings.EqualFold(other, printer) {
+				return nil, fmt.Errorf("%w: printer_authorizations names %q twice", ErrInvalid, printer)
+			}
+		}
+
+		out[printer] = authorization
+	}
+
+	return out, nil
 }
 
 // mergeVerify keeps a default for each key left empty.

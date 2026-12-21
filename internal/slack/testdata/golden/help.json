@@ -26,7 +26,7 @@
     "type": "section",
     "text": {
       "type": "mrkdwn",
-      "text": "*Your account on the printer server*\n`/prusaconnect signup`  Make your account (denhac members with 3D Printer User).\n`/prusaconnect password`  Set a new password on your account.\n`/prusaconnect whoami`  What the bot knows about you.\n`/prusaconnect link [code]`  Link your Slack user to an account you already have."
+      "text": "*Your account on the printer server*\n`/prusaconnect signup`  Make your account (denhac members with 3D Printer User).\n`/prusaconnect password`  Set a new password on your account.\n`/prusaconnect whoami`  What the bot knows about you. It reads your member page again, so a new authorization counts at once. Also: refresh.\n`/prusaconnect link [code]`  Link your Slack user to an account you already have."
     }
   },
   {

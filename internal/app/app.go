@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,7 +44,7 @@ import (
 // version is the manifest's version: manifest_test.go holds them together.
 const (
 	Name    = "slack-bot"
-	Version = extension.Version("0.13.0")
+	Version = extension.Version("0.14.0")
 )
 
 // Namespace is where the server mounts the module's routes: the module path
@@ -355,12 +356,32 @@ func (m *module) newAccounts(
 		Verifier: verifier, Accounts: serverhttp.NewAccounts(session, values.AdminUsername),
 		Access: m.access, Directory: profiles, BotAccount: values.AdminUsername, LinkURL: link, AccountURL: account,
 		Now: m.now, Save: state.SaveAccounts, Log: auditLog,
-		Backups: serverhttp.NewBackups(session),
-		Blocks:  serverhttp.NewBlocks(session, values.AdminUsername),
+		Backups:      serverhttp.NewBackups(session),
+		Blocks:       serverhttp.NewBlocks(session, values.AdminUsername),
+		PrinterRules: printerRules(values.PrinterAuthorizations),
 		Sweep: domain.SweepConfig{
 			Interval: values.SweepInterval, MaxChanges: values.SweepMaxChanges, DeleteAfter: values.DeleteAfter,
 		},
 	}, saved.Accounts), nil
+}
+
+// printerRules are the printer_authorizations setting as the domain reads
+// it, in the order of the printers' names.
+func printerRules(sent map[string]string) domain.PrinterRules {
+	rules := make(domain.PrinterRules, 0, len(sent))
+	for printer, authorization := range sent {
+		rules = append(rules, domain.PrinterRule{Printer: printer, Authorization: authorization})
+	}
+
+	slices.SortFunc(rules, func(a, b domain.PrinterRule) int {
+		return strings.Compare(strings.ToLower(a.Printer), strings.ToLower(b.Printer))
+	})
+
+	if len(rules) == 0 {
+		return nil
+	}
+
+	return rules
 }
 
 // newNotify builds the status-message loop, or says why it stays off.
@@ -424,6 +445,8 @@ func (m *module) health() domain.Health {
 		h.Accounts = "off: " + m.accountsOff
 	} else {
 		h.Sweep = m.accounts.SweepStatus()
+		h.PrinterRules = printerRules(m.values.PrinterAuthorizations)
+		h.Holders = m.accounts.Holders()
 	}
 
 	if m.configured {

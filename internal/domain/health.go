@@ -58,6 +58,11 @@ type Health struct {
 	Sweep string `json:"sweep,omitempty"`
 	// Missing names the settings the module still needs.
 	Missing []string `json:"missing,omitempty"`
+	// PrinterRules are the printers that need an authorization beyond an
+	// account's, and Holders how many members hold each, while accounts are
+	// on (0.14.0).
+	PrinterRules PrinterRules   `json:"printer_rules,omitempty"`
+	Holders      map[string]int `json:"holders,omitempty"`
 }
 
 // fleetTimeout bounds a fleet read made for a command, so an answer comes
@@ -79,7 +84,12 @@ func BotStatus(ctx context.Context, health Health, fleet Fleet, now time.Time) M
 		fields = append(fields, Field{Label: "Membership sweep", Value: health.Sweep})
 	}
 
-	fields = append(fields, Field{Label: "Printers", Value: printersLine(ctx, fleet)})
+	printers, err := visible(ctx, fleet)
+	fields = append(fields, Field{Label: "Printers", Value: printersLine(printers, err)})
+
+	if len(health.PrinterRules) > 0 {
+		fields = append(fields, Field{Label: "Printer authorizations", Value: RulesLine(health.PrinterRules, health.Holders, printers)})
+	}
 
 	if len(health.Missing) > 0 {
 		fields = append(fields, Field{Label: "Settings missing", Value: strings.Join(health.Missing, ", ")})
@@ -122,11 +132,24 @@ func notifyLine(n NotifyStatus, now time.Time) string {
 	return line
 }
 
-func printersLine(ctx context.Context, fleet Fleet) string {
+// visible reads the fleet for the bot command. A read that fails answers nil.
+func visible(ctx context.Context, fleet Fleet) ([]Printer, error) {
 	ctx, cancel := context.WithTimeout(ctx, fleetTimeout)
 	defer cancel()
 
 	printers, err := fleet.Printers(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the port's own error.
+	}
+
+	if printers == nil {
+		printers = []Printer{}
+	}
+
+	return printers, nil
+}
+
+func printersLine(printers []Printer, err error) string {
 	if err != nil {
 		return "cannot read the printers right now"
 	}

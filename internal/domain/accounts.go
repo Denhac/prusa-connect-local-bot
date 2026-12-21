@@ -52,6 +52,9 @@ type AccountsConfig struct {
 	// Blocks are the server's blocks on single printers, for lock and
 	// unlock. Nil turns them off.
 	Blocks Blocks
+	// PrinterRules are the printers that need an authorization beyond an
+	// account's. The bot records who holds each one (0.14.0).
+	PrinterRules PrinterRules
 }
 
 // AccountsService is the account half of the bot.
@@ -71,6 +74,7 @@ type AccountsService struct {
 	lastSweep *SweepResult    // the last pass, for SweepStatus
 	lastFull  time.Time       // when the last full pass began
 	locks     map[string]Lock // a copy of the locks, for LockOf
+	holders   map[string]int  // how many members hold each rule's authorization, for Holders
 }
 
 type linkAsk struct {
@@ -127,12 +131,14 @@ func NewAccountsService(cfg AccountsConfig, st MembersState) *AccountsService {
 		lastSweep: st.Sweep.Result, lastFull: st.Sweep.Last,
 	}
 	s.publishLocks()
+	s.publishHolders()
 
 	return s
 }
 
 func (s *AccountsService) save() {
 	s.publishLocks()
+	s.publishHolders()
 
 	if err := s.cfg.Save(s.st); err != nil {
 		s.log.Error("could not save the member records", "error", err)
@@ -314,6 +320,10 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 			return
 		case rec.Slack == r.User && (rec.BasedOn == m.DisplayName || NormalizeUsername(m.DisplayName) == acct.Username):
 			rec.BasedOn = m.DisplayName // a change that gives the same username needs no new account
+			if len(s.noteRequest(rec, m, opSignup)) > 0 {
+				s.save()
+			}
+
 			w := s.again(ctx, rec, acct)
 			show(ctx, ui, id, w, plainOf(w))
 
@@ -450,10 +460,12 @@ func (s *AccountsService) create(ctx context.Context, ui UI, id string, r Reques
 		return
 	}
 
-	s.st.Members[m.Code] = &MemberRecord{
+	rec := &MemberRecord{
 		Slack: r.User, AccountID: acct.ID, Username: acct.Username, Via: "created",
 		BasedOn: m.DisplayName, Since: s.cfg.Now(), Qualified: s.cfg.Now(),
 	}
+	s.noteRequest(rec, m, opSignup)
+	s.st.Members[m.Code] = rec
 	s.save()
 
 	if old != "" {
@@ -576,6 +588,10 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 		return
 	}
 
+	if len(s.noteRequest(rec, m, "password")) > 0 {
+		s.save()
+	}
+
 	accounts, err := s.cfg.Accounts.List(ctx)
 	acct := find(accounts, rec.AccountID)
 
@@ -643,7 +659,9 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 
 // ----- whoami --------------------------------------------------------------
 
-// WhoAmI says what the bot knows about the person.
+// WhoAmI says what the bot knows about the person. It reads their member
+// page again, so refresh is the same command: an authorization the page lists
+// now is recorded at once.
 func (s *AccountsService) WhoAmI(ctx context.Context, r Request) Message {
 	msg := Message{Title: "You"}
 
@@ -658,11 +676,39 @@ func (s *AccountsService) WhoAmI(ctx context.Context, r Request) Message {
 		msg.Fields = append(msg.Fields, Field{Label: "Membership", Value: m.Reason})
 	}
 
+	var (
+		page   *Membership
+		gained []string
+		holds  []Field
+	)
+
+	if err == nil {
+		page = &m
+	}
+
 	s.mu.Lock()
 	code, rec := s.memberOf(r.User)
 	_, suspended := s.st.Suspensions[code]
 	admin := s.st.Admins[r.User]
+
+	if rec != nil {
+		if m.Code != code {
+			page = nil // another member's page: a fault in the member data, and nothing to record
+		}
+
+		if page != nil {
+			if gained = s.noteRequest(rec, m, "whoami"); len(gained) > 0 {
+				s.save()
+			}
+		}
+
+		holds = s.holdFields(rec, page)
+	}
 	s.mu.Unlock()
+
+	if len(gained) > 0 {
+		msg.Lines = append(msg.Lines, "Recorded now: "+strings.Join(gained, ", ")+".")
+	}
 
 	switch {
 	case rec == nil:
@@ -680,6 +726,7 @@ func (s *AccountsService) WhoAmI(ctx context.Context, r Request) Message {
 		}
 
 		msg.Fields = append(msg.Fields, Field{Label: "Account", Value: rec.Username + " (" + state + ")"})
+		msg.Fields = append(msg.Fields, holds...)
 	}
 
 	if admin != nil {
@@ -854,10 +901,12 @@ func (s *AccountsService) link(ctx context.Context, slack string, lc *linkCode) 
 	}
 
 	s.begin(JournalEntry{Op: opClaim, Code: m.Code, Slack: slack, AccountID: acct.ID})
-	s.st.Members[m.Code] = &MemberRecord{
+	rec := &MemberRecord{
 		Slack: slack, AccountID: acct.ID, Username: acct.Username, Via: "claimed",
 		BasedOn: m.DisplayName, Since: s.cfg.Now(), Qualified: s.cfg.Now(),
 	}
+	s.noteRequest(rec, m, opClaim)
+	s.st.Members[m.Code] = rec
 	s.save()
 	s.keepLocks(ctx) // blocked on locked printers before it can print
 
@@ -1170,6 +1219,11 @@ func (s *AccountsService) Lookup(ctx context.Context, r Request, args []string) 
 	code, ok := s.resolve(who)
 	rec := s.st.Members[code]
 	sus := s.st.Suspensions[code]
+
+	var holds []Field
+	if rec != nil {
+		holds = s.holdLookup(rec, s.cfg.Now()) // the map is read with the lock held
+	}
 	s.mu.Unlock()
 
 	if !ok {
@@ -1242,6 +1296,7 @@ func (s *AccountsService) Lookup(ctx context.Context, r Request, args []string) 
 			Field{Label: "Based on", Value: rec.BasedOn},
 			Field{Label: "Last check", Value: check},
 		)
+		msg.Fields = append(msg.Fields, holds...)
 
 		if !rec.Elevated.IsZero() {
 			msg.Fields = append(msg.Fields, Field{Label: "Admin", Value: "made an admin by <@" + rec.ElevatedBy + "> " + clock(rec.Elevated, now)})

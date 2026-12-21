@@ -237,6 +237,33 @@ through. Changes made by hand are taken in within 5 minutes. `unlock` lifts only
 blocks the bot wrote, so a block an admin wrote by hand stays. Every lock and unlock is
 an audit line (`printer locked`, `printer unlocked`).
 
+## Printers that need another authorization
+
+Most printers need only the authorization every account needs ("3D Printer User").
+Some can need one more, such as "Multi Tool 3D Printer User". Name those printers in
+the `printer_authorizations` setting on the Extensions page, by the printer's name as
+the server shows it, or by its id:
+
+```json
+{"XL Multi": "Multi Tool 3D Printer User"}
+```
+
+You can set it before the printer is on the server. `bot` lists each rule, how many
+members hold its authorization, and "not on the server yet" until the server has a
+printer of that name. **If you rename the printer on the server, rename it here too.**
+
+**What 0.14.0 does with it:** it records who holds the authorization. It does not yet
+keep anyone off those printers; that comes in a later version.
+- A member's authorizations are read from their denhac page at `signup`, `password`,
+  `link` and `whoami`, and by the daily sweep. A member who has just been given the
+  authorization runs `/prusaconnect refresh` (the same as `whoami`) for it to count at
+  once.
+- The sweep takes an authorization away when the member page has not listed it on two
+  checks at least 20 hours apart. If every member who held it loses it in one full
+  sweep (4 or more of them), nobody loses it, and `bot` says its name may have changed
+  at denhac.
+- `lookup` shows, for each such authorization, since when the member has held it.
+
 ## The membership sweep
 
 Once a day by default, the bot reads every member's denhac page.
@@ -329,6 +356,9 @@ Both settings take effect when saved; the module restarts on its own. Run
   `index.json`, or the marketplace. `from` must name that folder.
 - **The state file has been schema 2 since 0.3.0.** Going back to a release before
   0.3.0 is not supported.
+- **Going back to a release before 0.14.0 forgets which members hold the
+  authorizations in `printer_authorizations`.** 0.14.0 or later learns them again at
+  each member's next check, so the daily sweep restores them within a day.
 - **Unlock every printer before going back to a release before 0.13.0.** An older
   release keeps the locks in the state file but does not read them, so it cannot lift
   their blocks. Otherwise lift them by hand on each printer's Printer tab.
@@ -347,6 +377,8 @@ Both settings take effect when saved; the module restarts on its own. Run
 | "Linking is off: the module's public_url is not set" | `link` needs the address people open the server at | set `public_url` |
 | `signup` says the bot "cannot check your membership" | denhac.org or Slack did not answer, or the member page's layout changed | try later. If it lasts, see whether the page changed (`internal/verify`) |
 | `bot`: the sweep says "no member checked qualifies…" | the breaker held a full sweep | look at a member page by hand. If the authorization was renamed, set `verify.authorization` |
+| `bot`: the sweep says "no member who held … has it on their page now" | the breaker kept a full sweep from taking an authorization from everyone at once | look at a member page by hand. If denhac renamed the authorization, change it in `printer_authorizations` |
+| `bot`: a printer authorization says "not on the server yet" for a printer that is there | the name in `printer_authorizations` is not the printer's name on the server | use the printer's name exactly as `status` shows it, or its id |
 | `lock` says the bot "could not block every account on it yet" | the server refused a block, or the account list could not be read | nothing: the bot tries again every 5 minutes. If it lasts, the log's `lock:` lines say why |
 | A member still sees a locked printer | they are an admin, a block was lifted by hand, or their account was made in the last 5 minutes | look at the printer's Printer tab in the web app |
 | `snap`: "no camera set up" | no camera on the server for that printer, and no `cameras` override | add the camera on the server |

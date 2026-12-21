@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denhac/prusa-connect-local-bot/internal/secret"
+	"github.com/denhac/prusa-connect-local-bot/internal/verify"
 )
 
 func TestRead(t *testing.T) {
@@ -28,6 +29,12 @@ func TestRead(t *testing.T) {
 		"sweep in days":   {sent: Sent{SweepInterval: "1d"}, refused: "sweep_interval"},
 		"delete at once":  {sent: Sent{DeleteAfter: "1s"}, refused: "delete_after"},
 		"no limit":        {sent: Sent{SweepMaxChanges: count(-1)}, refused: "sweep_max_changes"},
+		"printer rule":    {sent: Sent{PrinterAuthorizations: map[string]string{"XL Multi": "Multi Tool 3D Printer User"}}},
+		"empty rule":      {sent: Sent{PrinterAuthorizations: map[string]string{"XL Multi": " "}}, refused: "printer_authorizations"},
+		"base rule":       {sent: Sent{PrinterAuthorizations: map[string]string{"XL Multi": "3d printer user"}}, refused: "printer_authorizations"},
+		"printer twice": {sent: Sent{PrinterAuthorizations: map[string]string{
+			"XL Multi": "Multi Tool 3D Printer User", "xl multi": "Multi Tool 3D Printer User",
+		}}, refused: "printer_authorizations"},
 	}
 
 	for name, c := range cases {
@@ -106,5 +113,28 @@ func TestSweepSettings(t *testing.T) {
 	var sent Sent
 	if err := json.Unmarshal([]byte(`{"sweep_max_changes":"five"}`), &sent); err == nil {
 		t.Error("five was taken for a number")
+	}
+}
+
+// TestPrinterAuthorizations reads the rules as the host sends them, trimmed,
+// and checks them against the authorization verify names.
+func TestPrinterAuthorizations(t *testing.T) {
+	var sent Sent
+	if err := json.Unmarshal([]byte(`{"printer_authorizations":{" XL Multi ":" Multi Tool 3D Printer User "}}`), &sent); err != nil {
+		t.Fatal(err)
+	}
+
+	values, err := Read(sent)
+	if err != nil || len(values.PrinterAuthorizations) != 1 || values.PrinterAuthorizations["XL Multi"] != "Multi Tool 3D Printer User" {
+		t.Fatalf("read %v, %v", values.PrinterAuthorizations, err)
+	}
+
+	// A site whose accounts need another authorization may name 3D Printer User.
+	sent = Sent{
+		Verify:                &verify.Config{Authorization: "Member"},
+		PrinterAuthorizations: map[string]string{"XL Multi": "3D Printer User"},
+	}
+	if _, err := Read(sent); err != nil {
+		t.Errorf("refused: %v", err)
 	}
 }

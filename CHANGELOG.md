@@ -4,6 +4,35 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.14.0 - 2026-12-20
+
+Groundwork for printers that need a second authorization, such as "Multi Tool 3D
+Printer User". **Nobody's access changes in this version.**
+- A new setting, `printer_authorizations`, names the printers that need an
+  authorization beyond the one an account needs, by printer name or id, such as
+  `{"XL Multi": "Multi Tool 3D Printer User"}`. It may name a printer the server does
+  not have yet. A rule that is empty, names a printer twice, or names the authorization
+  every account needs already refuses the start, with the reason.
+- Each member's record keeps which of those authorizations their denhac page lists
+  (`holds` in the state file), and nothing else from the page. `signup`, `password`,
+  `link` and `whoami` record one at once. The sweep records them too. It takes one away
+  only after two checks without it at least 20 hours apart, as a lapse works. A full
+  sweep that would take an authorization from all of its 4 or more holders at once
+  takes it from nobody, and says so. An account's role never changes because of this.
+- `/prusaconnect refresh` is another word for `whoami`, which reads the member's page
+  again. A member who has just been given the authorization runs it. `whoami` shows
+  each authorization a rule names, `lookup` shows since when the member has held it,
+  and `bot` lists the rules, how many members hold each, and printers not on the
+  server yet.
+- An account needs "3D Printer User" as before. A second authorization will only add
+  printers.
+- Planned next: blocking members without the authorization on those printers, with
+  the blocks a lock writes. `docs/design.md`, "Printers that need another
+  authorization", says why blocks (a grant only adds, and beta.4 has no route for
+  groups) and how they will share the lock's records.
+- Going back to 0.13.0 forgets the records; 0.14.0 learns them again at the next
+  check.
+
 ## 0.13.0 - 2026-12-17
 
 - Admins can lock printers, to keep them for a class or for maintenance:

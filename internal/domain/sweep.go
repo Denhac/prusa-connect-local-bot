@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -93,6 +94,10 @@ type SweepResult struct {
 	ByHand int `json:"by_hand,omitempty"`
 	// Drift are non-admin accounts the bot does not look after.
 	Drift int `json:"drift,omitempty"`
+	// Gained and Lost are authorizations a printer rule names that members'
+	// records took on and gave up (0.14.0).
+	Gained int `json:"gained,omitempty"`
+	Lost   int `json:"lost,omitempty"`
 	// Problem is what kept the pass from doing all it was due to: an account
 	// list it could not read, or checks it did not believe.
 	Problem string `json:"problem,omitempty"`
@@ -184,7 +189,7 @@ func (s *AccountsService) SweepOnce(ctx context.Context) SweepResult {
 
 	s.log.Info("sweep", "full", res.Full, "checked", res.Checked, "qualify", res.Qualify, "fail", res.Fail,
 		"cannot_tell", res.CannotTell, "turned_off", res.TurnedOff, "deleted", res.Deleted, "held", res.Held,
-		"by_hand", res.ByHand, "drift", res.Drift, "problem", res.Problem)
+		"by_hand", res.ByHand, "drift", res.Drift, "gained", res.Gained, "lost", res.Lost, "problem", res.Problem)
 
 	return res
 }
@@ -194,7 +199,7 @@ func (s *AccountsService) dueChecks(now time.Time, full bool) []string {
 	var codes []string
 
 	for code, rec := range s.st.Members {
-		if full || (len(rec.FailedChecks) > 0 && now.Sub(rec.Checked) >= recheckAfter) {
+		if full || ((len(rec.FailedChecks) > 0 || rec.missingHolds()) && now.Sub(rec.Checked) >= recheckAfter) {
 			codes = append(codes, code)
 		}
 	}
@@ -254,7 +259,7 @@ func (s *AccountsService) apply(ctx context.Context, now time.Time, full bool, c
 	}
 
 	s.recoverLocked(ctx, accounts)
-	s.record(checks)
+	s.record(checks, res)
 
 	if full {
 		s.takeInHandChanges(now, accounts, res)
@@ -281,8 +286,22 @@ func (s *AccountsService) apply(ctx context.Context, now time.Time, full bool, c
 	return held
 }
 
-// record writes each check on its member's record.
-func (s *AccountsService) record(checks map[string]checked) {
+// record writes each check on its member's record: the membership, and the
+// authorizations the printer rules name.
+func (s *AccountsService) record(checks map[string]checked, res *SweepResult) {
+	distrust := s.distrusted(checks, res.Full)
+
+	for _, name := range slices.Sorted(maps.Keys(distrust)) {
+		problem := "no member who held " + name + " has it on their page now, so its name may have changed at denhac; it was taken from nobody"
+		s.log.Warn("sweep: " + problem)
+
+		if res.Problem != "" {
+			res.Problem += "; "
+		}
+
+		res.Problem += problem
+	}
+
 	for code, c := range checks {
 		rec := s.st.Members[code]
 		if rec == nil {
@@ -290,6 +309,21 @@ func (s *AccountsService) record(checks map[string]checked) {
 		}
 
 		rec.Checked = c.at
+
+		if c.err == nil {
+			ch := s.noteHolds(rec, c.m, c.at, true, distrust)
+			res.Gained += len(ch.gained)
+			res.Lost += len(ch.lost)
+
+			for _, name := range ch.gained {
+				s.log.Info("authorization recorded", "member", rec.Username, "authorization", name, "via", "sweep")
+			}
+
+			for _, name := range ch.lost {
+				s.log.Info("authorization gone: the member page did not list it on two checks at least 20 h apart",
+					"member", rec.Username, "authorization", name)
+			}
+		}
 
 		switch {
 		case c.err != nil:
@@ -611,6 +645,10 @@ func (s *AccountsService) SweepStatus() string {
 
 	if last.Held > 0 {
 		line += fmt.Sprintf(", %d held by sweep_max_changes", last.Held)
+	}
+
+	if last.Gained > 0 || last.Lost > 0 {
+		line += fmt.Sprintf(", printer authorizations %d recorded and %d gone", last.Gained, last.Lost)
 	}
 
 	if last.Problem != "" {

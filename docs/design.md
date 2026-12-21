@@ -37,6 +37,10 @@ Licence: MIT (see "Licence").
     Since 0.5.0 an admin can make a member's own account an admin with `admin`, and
     only such an account can the bot take admin from (`unadmin`, a suspension, a
     lapse).
+- **Some printers can need a further authorization,** such as "Multi Tool 3D Printer
+  User", named in the `printer_authorizations` setting. 0.14.0 records which members
+  hold it. Keeping the others off those printers, with the blocks a lock writes, is
+  planned (see "Printers that need another authorization").
 - Each outside system has exactly one package that knows it: prusa-connect, Slack,
   the Pi camera API and denhac.org.
 
@@ -69,8 +73,10 @@ From the user, 2026-11-22 to 2026-11-25:
    - **Turning off changes only the role.** The person can still sign in as a viewer,
      and their password is left alone.
    - **No audit channel.**
-   - **Later:** access to particular printers from further authorizations, such as
-     "Multi Tool 3D Printer User".
+   - **Printers that need a further authorization** (the user, 2026-12-20). Most
+     printers need only "3D Printer User". Some, not yet on the server, need
+     "Multi Tool 3D Printer User" as well. An account still needs "3D Printer User".
+     See "Printers that need another authorization".
 4. Camera pictures come from the Pi bots' pull API (sister project
    `docs/design/multi-target.md`, requirement 4).
 5. **Maintainable** when either side changes: the server and SDK are `0.x` beta, and
@@ -240,6 +246,7 @@ Each was read in the source or checked live on 2026-11-25.
 | D16 | State in **one JSON file in the data directory**, written atomically | Always present, small and readable | The record store, or a database |
 | D17 | **Admins can make a member's own account an admin** (0.5.0), confirmed with a button like `suspend`. The bot can take admin only from accounts it made admin, and turning such an account off ends the admin | The user asked for it (2026-11-25), and chose the member's own account, undo by the bot, and a button | A second admin account per person. A confirmation signed in on the server, which a hijacked Slack session cannot give |
 | D18 | **Admins can lock a printer** (0.13.0): the bot writes the server's own block, `device:<id>#blocked@user:<id>`, for every account that could use it, and remembers which it wrote | The user asked for it (2026-12-17), from the admin menu, to keep printers for classes and maintenance. A block is the server's only deny on one printer, and it beats any role an org gives. The server has no lock, no group API and no device-group API | A role change for everyone (it would touch every printer). A guard that stops prints after they start (racy, and blind while the bot is down) |
+| D19 | **Printers that need another authorization** (groundwork 0.14.0): the `printer_authorizations` setting names them, and each member's record keeps which of those authorizations their page lists. Keeping the others off will reuse D18's blocks | The user asked for it (2026-12-20). A grant only adds, so a block is the only way to narrow an org operator on one printer, and beta.4 has no route for groups. The user chose blocks, an Extensions-page setting, a `refresh` command, and the sweep both ways | An operator grant per member per printer, with every member an org viewer (it rewrites D9). Waiting for group routes upstream |
 
 ## Architecture
 
@@ -312,7 +319,7 @@ type Verifier interface {       // internal/verify
     Check(ctx, slackID string) (Membership, error)
     CheckCode(ctx, code string) (Membership, error) // the sweep, by stored code
 }
-// Membership{Code, DisplayName string; Active bool; Authorizations []string}
+// Membership{Code, DisplayName, Reason string; Qualifies bool; Authorizations []string}
 type Chat interface {           // internal/slack
     Post / Reply / Update / Respond(responseURL) / OpenModal / UpdateModal
 }
@@ -329,13 +336,12 @@ type Senders interface {        // internal/serverhttp, signed in as slackbot (0
 }
 ```
 
-**Access policy.** `domain/access.go` turns a `Membership` into the access it gives,
-from the `access_rules` setting. Today it holds one rule:
-`{"authorization": "3D Printer User", "grant": "org:operator"}`. Per-printer access
-later adds rules such as `{"authorization": "Multi Tool 3D Printer User", "grant": "device:<printer id>:operator"}`.
-
-When that happens, turning an account off must withdraw those printer grants as well.
-The change touches the domain and `internal/accounts`, not `internal/verify`.
+**Access policy.** An account needs one authorization, `verify.authorization`, and
+`internal/verify` decides `Qualifies` from it. A printer that needs another is a domain
+rule over `Membership.Authorizations`, from the `printer_authorizations` setting
+(0.14.0, `internal/domain/printerauth.go`). Draft 5 planned an `access_rules` setting
+with an operator grant per printer. That was dropped, because a grant only adds and
+cannot narrow an org operator (see "Printers that need another authorization").
 
 ### What runs
 
@@ -385,7 +391,7 @@ linked admin the server confirms (0.6.0).
 | command | who | answer |
 |---|---|---|
 | `help` | anyone | ephemeral |
-| `whoami` | anyone | ephemeral: the account, its state, and whether you qualify (and why not) |
+| `whoami` (also `refresh`) | anyone | ephemeral: the account, its state, whether you qualify (and why not), and each authorization a printer rule names. It reads the member page again, and records an authorization the page now lists (0.14.0) |
 | `signup` | qualifies | a modal: "creating your account…", then the username and password, once. A person whose account lapsed gets it turned back on instead, with their old password |
 | `password` | qualifies, has a member account, not suspended | a modal with the new password. It warns that every session and app pairing ended. It also turns back on an account that was off because membership had lapsed |
 | `status` | members | a window with a box for each printer and its state (checkboxes up to 10, a menu that picks several past that). The ticked printers' status replaces the list in the window, or, with "Post the answer in #bots" ticked, is posted there (0.7.0). Typed `status <printer>` and `--here` still answer at once |
@@ -547,6 +553,9 @@ id, the username, and how it arrived (`created` or `claimed`).
    | 200 with another status, or without the authorization, or a 404 | does not qualify |
    | anything else, including a page whose blocks cannot be found | **cannot tell**. It is an error, never a "no" |
 
+   The page's other authorizations do not decide the account. The ones a printer rule
+   names are recorded on the member's record (0.14.0; see "Printers that need another
+   authorization").
 6. **One member code has one account.** The member code, not the Slack user or the
    name, is what an account belongs to. See "One account per member code" for what
    a second request does.
@@ -814,6 +823,107 @@ bot's own blocks.
 **Not built** (the user asked for the core only): a lock that ends by itself at a
 time, and naming in Slack who keeps a locked printer.
 
+### Printers that need another authorization (groundwork 0.14.0)
+
+**Why it exists:** most printers need only the authorization an account needs, "3D
+Printer User". Some printers, which are not on the server yet, also need "Multi Tool 3D
+Printer User" (the user, 2026-12-20).
+
+**Settled with the user (2026-12-20):**
+- Members without the authorization are kept off those printers with **blocks**, as a
+  lock does.
+- An account still needs "3D Printer User". The second authorization only adds
+  printers; on its own it gives no account.
+- Which printers need it is **a setting on the Extensions page**,
+  `printer_authorizations`.
+- A member who has just been given it can run **`/prusaconnect refresh`**.
+- **The sweep both adds and takes away.** A person's own request only adds. Taking away
+  works as a lapse does: two checks at least 20 h apart.
+
+**Why blocks.** The server cannot narrow an org role on one printer:
+- "A device's effective role for a principal is the highest of its direct grant, the
+  grants on every device_group above it, and the org role" (`srv:internal/authz/doc.go`,
+  beta.4). A grant only adds. A member is an org operator, so a grant on one printer
+  gives them nothing more, and cannot give them less.
+- A block is the only deny, and it beats an org role (see "Locking printers").
+- The graph has user groups (`group#member`) and device groups, but beta.4 publishes
+  no way to write either. `/api/v1/grants/{object_type}/{object_id}` takes only `org`,
+  `device` and `resource_kind` (`administrableTypes` in
+  `srv:internal/transport/http/httpapi/grants.go`), and nothing else in the server
+  writes those tuples.
+
+| option | for | against |
+|---|---|---|
+| **A block for every account without the authorization** (chosen) | It works on beta.4. The lock code already writes, remembers and keeps blocks in step. One deny covers every action and every credential | Those members no longer see those printers, or their cameras, in the web app. Slack still shows them in #bots and `status` |
+| Every member an org viewer, plus an operator grant per member per printer | Everyone keeps seeing every printer | Turning an account off becomes one call per printer instead of one role change (D9). Every new printer needs a grant for every member |
+| Wait for group routes upstream (ask 5) | Grants by group, and everyone still sees the printers | Nothing can be enforced until upstream ships it |
+
+**The setting.** `printer_authorizations` maps a printer's name or id to the
+authorization it needs:
+
+```json
+{"XL Multi": "Multi Tool 3D Printer User"}
+```
+
+- A name lets an admin fill it in before the printer is on the server. A rule matches
+  the printer's id first, then its name, ignoring case.
+- Refused: an empty name or authorization, a printer named twice, and the
+  authorization every account needs already (`verify.authorization`).
+- Changing it restarts the module, like any setting.
+- `bot` lists each rule, how many members hold its authorization, and "not on the
+  server yet" for a printer the server does not have.
+- **A name's risk is a rename.** A printer renamed on the server no longer matches its
+  rule. Blocking will pin the id a name first matched, so a rename does not lift the
+  blocks, and `bot` will say the name changed (planned, below).
+
+**What a member's record keeps** (`holds`, `internal/domain/printerauth.go`):
+- Only the authorizations a rule names, each with the time it was first seen. Nothing
+  else from the page is stored.
+- **Any check adds one** that the page lists: `signup`, `password`, a claim through
+  `link`, `whoami` (also `refresh`), and the sweep.
+- **Only the sweep takes one away.** It does so on a second check without it, at least
+  20 h after the first, as a lapse works. A check that lists it again clears the
+  first. A page that cannot be read changes nothing. With a monthly `sweep_interval`,
+  the second check is the recheck 20 h later, as for a lapse.
+- **A breaker.** If a full pass checks at least 4 members who held an authorization,
+  and the page of none of them lists it, nobody loses it. `bot` says so. That is a
+  renamed authorization or a changed page, not everyone losing it at once.
+- An authorization no rule names any more is forgotten at the member's next check.
+- **The role never changes.** The membership alone decides on, lapsed and suspended.
+- **`refresh` is another word for `whoami`,** which already reads the page again. A
+  new command would not fit the menu, which is already full at 10 choices for an
+  admin in #bots.
+
+**Built in 0.14.0:** the setting, the records, `refresh`, and what `whoami`, `lookup` and
+`bot` show. **No account is blocked yet.** Until blocking is built, any member can use a
+printer that a rule names.
+
+**Planned next: blocking.** It is a milestone of its own, built once the first such
+printer is on the server.
+- **One block ledger per printer, shared with locks.** A printer can be locked and
+  need an authorization at once, and both write the same tuple. Today each lock keeps
+  its own `blocked`, `writing` and `allowed`. `blocked` and `writing` move to
+  `accounts.blocks.<printer id>`, taken once from the lock's own fields at the first
+  start. Then unlocking a printer that needs an authorization keeps the blocks its
+  rule wants.
+- **Who is blocked on a printer:**
+  - **Locked:** everyone in `lockable`, as now, except those an admin let through
+    during the lock.
+  - **Not locked, and a rule names it:** every member account that does not hold the
+    authorization, in any state, and every other account that is not a viewer (drift
+    operators). Exceptions are left alone. An admin and the bot's own account are never
+    blocked.
+  - **Neither:** nobody. The ledger's blocks are withdrawn.
+- **Exceptions by hand**, as with a lock: the bot leaves alone one of its blocks that an
+  admin lifted on the printer's page. A rule's exception lasts until the rule is
+  removed. A lock's lasts until the unlock.
+- **Kept in step** when a hold changes (a check, `refresh`), after each account change,
+  and every 5 minutes, in the loop that locks use. `refresh` applies at once.
+- **Pinned ids.** The ledger keeps the printer id a rule's name matched.
+- `status` marks such a printer "needs Multi Tool 3D Printer User".
+- **Going back** past that release needs the rules removed first, as going back before
+  0.13.0 needs every printer unlocked first.
+
 ### The sweep
 
 Built in 0.4.0 (`internal/domain/sweep.go`). It never reacts to Slack, and it sends
@@ -825,8 +935,8 @@ look does only what is due, so most looks do nothing:
 - **A full pass** every `sweep_interval` (default 24 h; `720h` for about monthly; `0`
   turns the sweep off). It reads every member's page. The time of the last full pass
   is in the state file, so a restart does not cause one.
-- **A recheck** of each member with one failed check, 20 h after that check, whatever
-  the interval. So with a monthly interval, a former member is still turned off a
+- **A recheck** of each member with one failed check, or with an authorization its page
+  stopped listing (0.14.0), 20 h after that check, whatever the interval. So with a monthly interval, a former member is still turned off a
   day after the first failure, not a month.
 - **Deletions** that are due, and any journal entry a failed call left open.
 
@@ -840,6 +950,9 @@ look does only what is due, so most looks do nothing:
   - Once they are at least 20 h apart, the account is turned **off** as lapsed:
     the record first, then the role `viewer`. If the call fails, the next pass sets
     the role.
+- **The authorizations printer rules name** (0.14.0) are recorded from every page read.
+  One the page no longer lists is taken away on the second check at least 20 h after
+  the first. The role does not change. See "Printers that need another authorization".
 - **Deleted** once lapsed for `delete_after` (default 90 days; `0` never deletes) and
   not qualifying at any check for as long. A member who renews and never runs
   `signup` keeps their viewer account. A suspension record stays.
@@ -984,7 +1097,7 @@ options:   # all optional: the module idles, reporting what is missing, until se
   - {key: admin_password, type: secret, default: "", summary: "Its password. Empty turns account features off"}
   - {key: allow_guests, type: bool, default: "false", summary: "Accept commands from Slack guests"}
   - {key: verify, type: object, default: '{"member_field":"Member","code_field":"Member Code URL","member_url":"https://denhac.org/member/"}', summary: "Where the membership facts are"}
-  - {key: access_rules, type: list, default: '[{"authorization":"3D Printer User","grant":"org:operator"}]', summary: "Which authorization gives which access"}
+  - {key: printer_authorizations, type: object, default: "{}", summary: "Printers that need a further authorization, by name or id (0.14.0)"}
   - {key: sweep_interval, type: duration, default: "24h", summary: "How often every member is checked"}
   - {key: sweep_max_changes, type: int, default: "5", summary: "Most accounts turned off, and most deleted, in any 24 hours"}
   - {key: delete_after, type: duration, default: "2160h", summary: "How long an account stays lapsed before it is deleted (90 days)"}
@@ -1021,7 +1134,8 @@ fields at the top level) is read and converted.
   "last_alive": "…", "last_applied": "…",
   "members": {"ABCD": {"slack": "U012ABC", "account_id": "…", "username": "exampleuser",
               "via": "created", "based_on": "Example User", "since": "…", "state": "on",
-              "failed_checks": ["…"], "lapsed_at": null}},
+              "failed_checks": ["…"], "lapsed_at": null,
+              "holds": {"Multi Tool 3D Printer User": {"since": "…"}}}},
   "suspensions": {"ABCD": {"by": "U0ADMIN", "reason": "…", "at": "…"}},
   "locks": {"<printer id>": {"name": "MK4S Blue", "by": "U0ADMIN", "by_name": "…", "reason": "…",
             "at": "…", "blocked": {"<account id>": "exampleuser"}, "allowed": {}}},
@@ -1167,7 +1281,7 @@ The user commits at each milestone after reviewing it.
 | 1 | Status: the reducer, rebuild, every signal, threads, stills; `status`, `jobs`, `snap` | a real print posts its start and end with a still, and a server restart mid-print posts nothing twice |
 | 2 | Accounts: `internal/verify` (denhac), `internal/accounts`, the writer and journal, `signup`, `password`, `whoami`, `link`, `suspend`/`unsuspend` | a real member signs up and resets, and a non-member is refused with the reason. A suspended member stays refused while denhac says ACTIVE. A crash in each operation recovers. No password in history or the logs |
 | 3 | The sweep: lapsing with two checks, deleting after 90 days, the limits, drift, changes made by hand | a former member's account turns `viewer` after two sweeps and is deleted after `delete_after` (tested with a short value). A broken page turns off at most 5 accounts |
-| Later | Per-printer access from further authorizations (`device:` grants; turning off also withdraws them). Print control for members. Approving waiting printers. A watcher outside the Pi | each is its own design note |
+| Later | Blocking on printers that need a further authorization (groundwork in 0.14.0; see "Printers that need another authorization"). Print control for members. Approving waiting printers. A watcher outside the Pi | each is its own design note |
 
 ## Settled with the user (2026-11-25)
 
@@ -1209,3 +1323,6 @@ The user commits at each milestone after reviewing it.
 2. A suspend or disable call for accounts.
 3. A camera read on the wire (`camera.snapshot`).
 4. `egress` entries that can name a `list` or `object` option.
+5. A route to write group membership and device groups (`group#member`,
+   `device_group`), or a way to narrow an org role on one printer. Then access to some
+   printers could follow an authorization without hiding them from everyone else.
