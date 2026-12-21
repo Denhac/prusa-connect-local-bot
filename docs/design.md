@@ -38,9 +38,9 @@ Licence: MIT (see "Licence").
     only such an account can the bot take admin from (`unadmin`, a suspension, a
     lapse).
 - **Some printers can need a further authorization,** such as "Multi Tool 3D Printer
-  User", named in the `printer_authorizations` setting. 0.14.0 records which members
-  hold it. Keeping the others off those printers, with the blocks a lock writes, is
-  planned (see "Printers that need another authorization").
+  User", named in the `printer_authorizations` setting. The bot records which members
+  hold it (0.14.0), and blocks every other account on those printers with the blocks a
+  lock writes (0.15.0). See "Printers that need another authorization".
 - Each outside system has exactly one package that knows it: prusa-connect, Slack,
   the Pi camera API and denhac.org.
 
@@ -245,8 +245,8 @@ Each was read in the source or checked live on 2026-11-25.
 | D15 | Camera stills from the **Pi camera API v1** | No camera read on the wire, and that API was built for this | Server periodic capture, which writes a file per interval with no retention |
 | D16 | State in **one JSON file in the data directory**, written atomically | Always present, small and readable | The record store, or a database |
 | D17 | **Admins can make a member's own account an admin** (0.5.0), confirmed with a button like `suspend`. The bot can take admin only from accounts it made admin, and turning such an account off ends the admin | The user asked for it (2026-11-25), and chose the member's own account, undo by the bot, and a button | A second admin account per person. A confirmation signed in on the server, which a hijacked Slack session cannot give |
-| D18 | **Admins can lock a printer** (0.13.0): the bot writes the server's own block, `device:<id>#blocked@user:<id>`, for every account that could use it, and remembers which it wrote | The user asked for it (2026-12-17), from the admin menu, to keep printers for classes and maintenance. A block is the server's only deny on one printer, and it beats any role an org gives. The server has no lock, no group API and no device-group API | A role change for everyone (it would touch every printer). A guard that stops prints after they start (racy, and blind while the bot is down) |
-| D19 | **Printers that need another authorization** (groundwork 0.14.0): the `printer_authorizations` setting names them, and each member's record keeps which of those authorizations their page lists. Keeping the others off will reuse D18's blocks | The user asked for it (2026-12-20). A grant only adds, so a block is the only way to narrow an org operator on one printer, and beta.4 has no route for groups. The user chose blocks, an Extensions-page setting, a `refresh` command, and the sweep both ways | An operator grant per member per printer, with every member an org viewer (it rewrites D9). Waiting for group routes upstream |
+| D18 | **Admins can lock a printer** (0.13.0): the bot writes the server's own block, `device:<id>#blocked@user:<id>`, for every account that could use it, and remembers which it wrote (per printer since 0.15.0, shared with D19) | The user asked for it (2026-12-17), from the admin menu, to keep printers for classes and maintenance. A block is the server's only deny on one printer, and it beats any role an org gives. The server has no lock, no group API and no device-group API | A role change for everyone (it would touch every printer). A guard that stops prints after they start (racy, and blind while the bot is down) |
+| D19 | **Printers that need another authorization** (records 0.14.0, blocking 0.15.0): the `printer_authorizations` setting names them, each member's record keeps which of those authorizations their page lists, and every other account is blocked on them with D18's blocks, kept in one record per printer that locks share | The user asked for it (2026-12-20). A grant only adds, so a block is the only way to narrow an org operator on one printer, and beta.4 has no route for groups. The user chose blocks, an Extensions-page setting, a `refresh` command, and the sweep both ways | An operator grant per member per printer, with every member an org viewer (it rewrites D9). Waiting for group routes upstream |
 
 ## Architecture
 
@@ -331,6 +331,9 @@ type Blocks interface {         // internal/serverhttp, signed in as slackbot (0
     Block(ctx, printer string, a Account) (wrote bool, err error) // 201 → true, 200 → false. Never an admin
     Unblock(ctx, printer, id string) error                  // 204 either way
 }
+type PrinterLister interface {  // internal/connect's fleet, for pinning rules (0.15.0)
+    Printers(ctx) ([]Printer, error)
+}
 type Senders interface {        // internal/serverhttp, signed in as slackbot (0.11.0)
     Sender(ctx, commandID string) (accountID string, err error) // "" when no account sent it
 }
@@ -356,7 +359,7 @@ One `errgroup`, cancelled by `plugin.shutdown`, SIGTERM or SIGINT.
 | poster | the single outbound queue, at about one message a second per channel |
 | commands | one goroutine per command, at most 8 at once, each with a timeout. Account work is handed to the writer |
 | account writer | **the only code that changes accounts.** It works through the journal one entry at a time |
-| locks | every 5 minutes, while a printer is locked: keeps each lock's blocks in step with the account list, and finishes a lock or an unlock a crash cut short. Holds the writer's lock (0.13.0) |
+| blocks | a minute after a start and then once a day: pins each rule to its printer, and keeps every printer's blocks in step with its lock, its rule and the account list. Between, every 5 minutes while a printer is locked, the locked printers alone, which also finishes a lock or an unlock a crash cut short. Reads the account list only when a printer needs it, stops after 2 minutes, and holds the writer's lock (0.13.0; rules 0.15.0; cadence 0.16.0) |
 | sweep | looks every hour: a full pass every `sweep_interval`, rechecks, deletions. It reads the member pages without the writer's lock, then takes it to apply |
 
 **On shutdown:** flush the state file (its times are otherwise written every 10 minutes), close the
@@ -501,7 +504,7 @@ plus issue reason.
 |---|---|---|
 | **admin** | holds the `admin` role, and was made so by hand | read it, and recognise its owner through `link`. Never change it. Each change re-reads the role first |
 | **member** | created by the bot, or claimed through `link`, and recorded in the state file | everything below |
-| **drift** | anything else: a non-admin account the bot neither made nor had claimed | log it once a day, and never change it. A lock blocks it on the locked printer unless it is a viewer (0.13.0) |
+| **drift** | anything else: a non-admin account the bot neither made nor had claimed | log it once a day, and never change it. A lock blocks it on the locked printer, and a rule on a printer that needs another authorization, unless it is a viewer (0.13.0, 0.15.0) |
 
 A member is keyed by its denhac member code. It records the Slack user, the account
 id, the username, and how it arrived (`created` or `claimed`).
@@ -793,12 +796,17 @@ command and at the click, like `suspend`. Then, under the writer's lock:
    the printer.
 3. Save the ids about to be blocked under `writing`, then write each block. A write
    answered 201 is the bot's, recorded under `blocked`. One answered 200, or a block
-   the printer already had, was written by hand and is not.
+   the printer already had, was written by hand and is not. Since 0.15.0 `writing`
+   and `blocked` are in the printer's own record (`accounts.blocks.<printer id>`),
+   which a printer that needs another authorization shares; the lock keeps its
+   `allowed`.
 4. Post the lock in #bots ("Locked by" and the admin), so members know why the printer
    left their list. `status` shows it as "locked for admins".
 
-`unlock` marks the record `lifting`, withdraws every block under `blocked`, and drops
-the record once none is left. A block written by hand outlives any lock.
+`unlock` marks the record `lifting`, withdraws every block under `blocked` that no rule
+still wants, and drops the lock once that is done. A printer that needs another
+authorization keeps the blocks of the accounts without it. A block written by hand
+outlives any lock.
 
 **Kept in step.** After each account change the bot makes (signup, claim, `admin`,
 `unadmin`), and every 5 minutes while a lock exists, each lock is compared with the
@@ -812,7 +820,9 @@ account list and the printer's blocks:
   one person, such as a class's teacher, keeps a locked printer, with no Slack command.
   Every block of the bot's gone at once (two or more) is a server that lost them, such
   as a partial restore, and they are written again.
-- ids under `writing` after a crash are the bot's if the server holds them
+- ids under `writing` after a crash, or after a write that failed (it may have reached
+  the server all the same, as one cut off by a timeout), are the bot's if the server
+  holds them (0.16.0)
 
 A failed call leaves the record, and the next look finishes it. A list without the
 bot's own account changes nothing, because it would otherwise lift every block.
@@ -823,7 +833,7 @@ bot's own blocks.
 **Not built** (the user asked for the core only): a lock that ends by itself at a
 time, and naming in Slack who keeps a locked printer.
 
-### Printers that need another authorization (groundwork 0.14.0)
+### Printers that need another authorization (0.14.0 records, 0.15.0 blocks)
 
 **Why it exists:** most printers need only the authorization an account needs, "3D
 Printer User". Some printers, which are not on the server yet, also need "Multi Tool 3D
@@ -873,8 +883,8 @@ authorization it needs:
 - `bot` lists each rule, how many members hold its authorization, and "not on the
   server yet" for a printer the server does not have.
 - **A name's risk is a rename.** A printer renamed on the server no longer matches its
-  rule. Blocking will pin the id a name first matched, so a rename does not lift the
-  blocks, and `bot` will say the name changed (planned, below).
+  rule by name. So the rule is pinned to the id the name first matched: a rename lifts
+  no block, and `bot` says to rename it in the setting too (0.15.0, below).
 
 **What a member's record keeps** (`holds`, `internal/domain/printerauth.go`):
 - Only the authorizations a rule names, each with the time it was first seen. Nothing
@@ -885,7 +895,7 @@ authorization it needs:
   20 h after the first, as a lapse works. A check that lists it again clears the
   first. A page that cannot be read changes nothing. With a monthly `sweep_interval`,
   the second check is the recheck 20 h later, as for a lapse.
-- **A breaker.** If a full pass checks at least 4 members who held an authorization,
+- **A breaker.** If a full pass checks at least 2 members who held an authorization,
   and the page of none of them lists it, nobody loses it. `bot` says so. That is a
   renamed authorization or a changed page, not everyone losing it at once.
 - An authorization no rule names any more is forgotten at the member's next check.
@@ -895,34 +905,84 @@ authorization it needs:
   admin in #bots.
 
 **Built in 0.14.0:** the setting, the records, `refresh`, and what `whoami`, `lookup` and
-`bot` show. **No account is blocked yet.** Until blocking is built, any member can use a
-printer that a rule names.
-
-**Planned next: blocking.** It is a milestone of its own, built once the first such
-printer is on the server.
-- **One block ledger per printer, shared with locks.** A printer can be locked and
-  need an authorization at once, and both write the same tuple. Today each lock keeps
-  its own `blocked`, `writing` and `allowed`. `blocked` and `writing` move to
-  `accounts.blocks.<printer id>`, taken once from the lock's own fields at the first
-  start. Then unlocking a printer that needs an authorization keeps the blocks its
-  rule wants.
+`bot` show. **Built in 0.15.0: blocking** (`internal/domain/blocks.go`).
+- **One record of blocks per printer, shared with locks.** A printer can be locked and
+  need an authorization at once, and both write the same tuple. So the bot keeps, per
+  printer, `accounts.blocks.<printer id>`: the blocks it wrote (`blocked`), the ones
+  being written (`writing`), the rule pinned to it (`rule`), and the rule's exceptions
+  (`excepted`). A lock keeps only its own `allowed`. 0.13.0 and 0.14.0 kept `blocked` and
+  `writing` on the lock; they move to the printer's record when the state is read.
 - **Who is blocked on a printer:**
-  - **Locked:** everyone in `lockable`, as now, except those an admin let through
-    during the lock.
-  - **Not locked, and a rule names it:** every member account that does not hold the
-    authorization, in any state, and every other account that is not a viewer (drift
-    operators). Exceptions are left alone. An admin and the bot's own account are never
-    blocked.
-  - **Neither:** nobody. The ledger's blocks are withdrawn.
+  - **Locked:** everyone in `lockable`, as before 0.15.0, except those an admin let
+    through during the lock.
+  - **Not locked, and a rule names it:** every account in `lockable` except the members
+    who hold the authorization, and except the rule's exceptions. That is every member
+    account without it, in any state, and every other account that is not a viewer
+    (drift operators). An admin and the bot's own account are never blocked.
+  - **Neither:** nobody. The bot withdraws the blocks it wrote there.
 - **Exceptions by hand**, as with a lock: the bot leaves alone one of its blocks that an
-  admin lifted on the printer's page. A rule's exception lasts until the rule is
-  removed. A lock's lasts until the unlock.
-- **Kept in step** when a hold changes (a check, `refresh`), after each account change,
-  and every 5 minutes, in the loop that locks use. `refresh` applies at once.
-- **Pinned ids.** The ledger keeps the printer id a rule's name matched.
-- `status` marks such a printer "needs Multi Tool 3D Printer User".
-- **Going back** past that release needs the rules removed first, as going back before
-  0.13.0 needs every printer unlocked first.
+  admin lifted on the printer's page. Lifted while the printer is locked, it lasts until
+  the unlock, and then the rule blocks that account again if it lacks the
+  authorization. Lifted while only the rule applies, it lasts while the rule names the
+  printer.
+- **Pinned to an id.** A rule that names a printer by name is pinned to the id that
+  name first matched. It stays pinned while that printer is on the server, so a rename
+  lifts no block, and `bot` says to rename it in the setting too. A rule that names an
+  id needs no pin.
+- **Not blocking before the holders are known.** A rule's authorization is enforced
+  only once a full sweep has read every member's page for it (`sweep.recorded`). A rule
+  naming an authorization that no full pass has read yet makes the sweep's next look a
+  full pass, 2 minutes after a start (a settings change restarts the module), so the
+  holders are known before anyone is blocked. **A pass counts only if it could read at
+  least 9 pages in 10** (0.16.0): one that could not, such as during a denhac outage, or
+  one the membership breaker held, is tried again at the next hourly look. With
+  `sweep_interval` at `0`, a rule is enforced at once, and holders run `refresh`.
+- **A rule that waits leaves its printer's blocks as they are** (0.16.0): none written
+  and none lifted, until the sweep has read the pages. So renaming the authorization in
+  the setting, or turning the sweep on, opens the printer to nobody in between. An
+  unlock of such a printer waits too, and says so.
+- **Kept in step** after each account change the bot makes, after a check that gives a
+  member an authorization (`signup`, `password`, `refresh`), after each sweep (an
+  authorization lost, an account deleted, a rule's first full pass), a minute after a
+  start, and once a day (0.16.0; 0.15.0 looked every 5 minutes). Locked printers are
+  still looked at every 5 minutes. So a change the bot did not make, such as an operator
+  made by hand in the web app or a printer that newly matches a rule, can take up to a
+  day to be blocked on a printer that only a rule holds. `refresh` lets a new holder
+  through at once.
+- **Before a lock or an unlock** changes why a printer is blocked, the bot brings the
+  printer in step under the reason that held until then (0.16.0). A block an admin
+  lifted by hand is so filed under the reason it was lifted for: lifted for the rule,
+  it survives the lock and the unlock; lifted during a lock, it ends with the lock.
+- **Without a trusted account list**, a printer that wants blocks is left as it is,
+  since the list decides who is blocked. Lifting blocks nobody wants (a rule removed,
+  an unlock) needs no list.
+- **Without the fleet**, nothing about the rules changes, not even the pin of a rule
+  whose printer name was edited, and blocking goes on by id. A fleet that lists no
+  printer at all is not believed.
+- **A printer gone from the bot's list is left as it is** (0.16.0). On beta.4 that is a
+  printer retired, which keeps its grants (`srv:internal/transport/http/httpapi/devices.go`),
+  or one the module may no longer see (`srv:internal/app/modulefleet.go`), not a
+  deletion. The record is marked `gone`, its blocks stay and are not looked at, and
+  `bot` says so. A printer registered again gets a new id; a rule naming it by name
+  moves to the new id.
+- **A rule that matches no printer** is warned about once a start, and again when the
+  printers' names change, with the printers whose names share a word with it.
+  `bot` names them too. The server names a new printer "<model> <serial>" by default
+  (`displayName` in `srv:internal/app/devicerender.go`), so a rule written ahead of a
+  printer usually needs its name set to match.
+- `status` marks such a printer "needs Multi Tool 3D Printer User", `whoami` names the
+  printers an authorization opens or keeps from the person, `bot` shows per rule the
+  printer, the holders and the accounts blocked, and an unlock says, in its answer
+  and in #bots, that members with the authorization can use the printer again.
+- **`bot` lists every block the bot wrote** (0.16.0), per printer, with why (locked,
+  or the authorization), the accounts let through by hand, and printers gone from its
+  list. It says "none" when there are none.
+- **`sweep_max_changes` at `0`** also holds back taking an authorization away
+  (0.16.0): the pass reports it held, so "changes nothing and only reports" holds for
+  the blocks that would follow.
+- **Going back** to a release before 0.15.0 needs every printer unlocked and
+  `printer_authorizations` emptied first, until the Blocks line of `bot` says "none".
+  An older release ignores `accounts.blocks`, so it could lift none of them.
 
 ### The sweep
 
@@ -1019,8 +1079,10 @@ left alone until it is finished.
     account that holds admin, and the service calls it only for one it made admin.
     The bot never sets an admin's password, and never touches its own account.
   - Deletion happens only in the sweep, after 90 days lapsed.
-  - It writes a block only for a linked admin's confirmed `lock`, never on an admin
-    account or its own, and `unlock` withdraws only the blocks it wrote (0.13.0).
+  - It writes a block only for a linked admin's confirmed `lock`, or on a printer a
+    `printer_authorizations` rule names for an account without the authorization;
+    never on an admin account or its own. It withdraws only the blocks it wrote
+    (0.13.0, 0.15.0).
   - Every change is journaled and logged, and the server logs every action of
     `slackbot`.
 - **If sign-in fails** (401, or 429 `LOGIN_LIMITED`), account work stops. `bot` and every
@@ -1138,7 +1200,11 @@ fields at the top level) is read and converted.
               "holds": {"Multi Tool 3D Printer User": {"since": "…"}}}},
   "suspensions": {"ABCD": {"by": "U0ADMIN", "reason": "…", "at": "…"}},
   "locks": {"<printer id>": {"name": "MK4S Blue", "by": "U0ADMIN", "by_name": "…", "reason": "…",
-            "at": "…", "blocked": {"<account id>": "exampleuser"}, "allowed": {}}},
+            "at": "…", "allowed": {}}},
+  "blocks": {"<printer id>": {"name": "XL Multi", "blocked": {"<account id>": "exampleuser"},
+             "rule": {"printer": "XL Multi", "authorization": "Multi Tool 3D Printer User"},
+             "excepted": {}}},
+  "sweep": {"last": "…", "recorded": ["Multi Tool 3D Printer User"]},
   "admins": {"U0ADMIN": {"subject": "user:…", "linked": "…"}},
   "journal": [{"id": "…", "op": "suspend", "account_id": "…", "step": 1, "at": "…"}],
   "job_threads": {"<job id>": {"channel": "C…", "ts": "…", "posted": ["started"]}},
@@ -1281,7 +1347,7 @@ The user commits at each milestone after reviewing it.
 | 1 | Status: the reducer, rebuild, every signal, threads, stills; `status`, `jobs`, `snap` | a real print posts its start and end with a still, and a server restart mid-print posts nothing twice |
 | 2 | Accounts: `internal/verify` (denhac), `internal/accounts`, the writer and journal, `signup`, `password`, `whoami`, `link`, `suspend`/`unsuspend` | a real member signs up and resets, and a non-member is refused with the reason. A suspended member stays refused while denhac says ACTIVE. A crash in each operation recovers. No password in history or the logs |
 | 3 | The sweep: lapsing with two checks, deleting after 90 days, the limits, drift, changes made by hand | a former member's account turns `viewer` after two sweeps and is deleted after `delete_after` (tested with a short value). A broken page turns off at most 5 accounts |
-| Later | Blocking on printers that need a further authorization (groundwork in 0.14.0; see "Printers that need another authorization"). Print control for members. Approving waiting printers. A watcher outside the Pi | each is its own design note |
+| Later | Print control for members. Approving waiting printers. A watcher outside the Pi | each is its own design note |
 
 ## Settled with the user (2026-11-25)
 

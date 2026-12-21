@@ -19,6 +19,9 @@ type fakeBlocks struct {
 	writes    int
 	withdraws int
 	err       error
+	// landsThenFails are accounts whose block reaches the server and whose
+	// call fails all the same, as one cut off by a timeout.
+	landsThenFails map[string]bool
 }
 
 func (f *fakeBlocks) Blocked(_ context.Context, printer string) ([]string, error) {
@@ -45,6 +48,10 @@ func (f *fakeBlocks) Block(_ context.Context, printer string, a Account) (bool, 
 
 	f.on[printer][a.ID] = true
 	f.writes++
+
+	if f.landsThenFails[a.ID] {
+		return false, errors.New("the call timed out")
+	}
 
 	return true, nil
 }
@@ -154,8 +161,8 @@ func TestLockAndUnlock(t *testing.T) {
 	}
 
 	l := lw.saved.Locks[blue]
-	if l == nil || l.Reason != "intro class" || l.By != "UADMIN" || l.ByName != "Boss" || len(l.Blocked) != 3 {
-		t.Fatalf("saved %+v", l)
+	if l == nil || l.Reason != "intro class" || l.By != "UADMIN" || l.ByName != "Boss" || len(lw.saved.Blocks[blue].Blocked) != 3 {
+		t.Fatalf("saved %+v, blocks %+v", l, lw.saved.Blocks[blue])
 	}
 
 	if len(lw.chat.posts) != 1 || !strings.Contains(text(lw.chat.posts[0]), "🔒 MK4S Blue is locked: intro class") ||
@@ -183,6 +190,10 @@ func TestLockAndUnlock(t *testing.T) {
 		t.Error("the lock is still recorded")
 	}
 
+	if pb, ok := lw.saved.Blocks[blue]; ok {
+		t.Errorf("the printer's blocks are still recorded: %+v", pb)
+	}
+
 	if len(lw.chat.posts) != 2 || !strings.Contains(text(lw.chat.posts[1]), "🔓 MK4S Blue is unlocked") {
 		t.Errorf("#bots was told %+v", lw.chat.posts)
 	}
@@ -200,8 +211,8 @@ func TestUnlockLeavesBlocksWrittenByHand(t *testing.T) {
 
 	lw.confirm(t, "UADMIN", "lock MK4S Blue")
 
-	if l := lw.saved.Locks[blue]; len(l.Blocked) != 2 || l.Blocked["x1"] != "" {
-		t.Fatalf("the bot took a block written by hand for its own: %+v", l.Blocked)
+	if b := lw.saved.Blocks[blue].Blocked; len(b) != 2 || b["x1"] != "" {
+		t.Fatalf("the bot took a block written by hand for its own: %+v", b)
 	}
 
 	lw.confirm(t, "UADMIN", "unlock MK4S Blue")
@@ -245,14 +256,14 @@ func TestALockKeepsInStepWithTheAccounts(t *testing.T) {
 	// Changes made by hand on the server reach the lock at the next look.
 	lw.accounts.list = append(lw.accounts.list, Account{ID: "x2", Username: "byhand", Role: RoleOperator})
 	lw.accounts.list = slices.DeleteFunc(lw.accounts.list, func(a Account) bool { return a.ID == "x1" })
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
 	if b := lw.blocks.on[blue]; !b["x2"] || b["x1"] {
 		t.Errorf("after the look the printer blocks %v: want x2, and x1's block withdrawn", lw.blocks.blocked(blue))
 	}
 
-	if l := lw.saved.Locks[blue]; l.Blocked["x1"] != "" || l.Blocked["x2"] != "byhand" {
-		t.Errorf("the lock holds %v", l.Blocked)
+	if b := lw.saved.Blocks[blue].Blocked; b["x1"] != "" || b["x2"] != "byhand" {
+		t.Errorf("the printer's record holds %v", b)
 	}
 }
 
@@ -264,18 +275,18 @@ func TestABlockLiftedByHandStaysLifted(t *testing.T) {
 	lw.confirm(t, "UADMIN", "lock MK4S Blue")
 
 	delete(lw.blocks.on[blue], "acct-ABCD")
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
 	if lw.blocks.on[blue]["acct-ABCD"] {
 		t.Fatal("the bot wrote again a block an admin lifted by hand")
 	}
 
-	if l := lw.saved.Locks[blue]; l.Allowed["acct-ABCD"] != "abcd" || l.Blocked["acct-ABCD"] != "" {
-		t.Errorf("the lock holds blocked %v, allowed %v", l.Blocked, l.Allowed)
+	if l, b := lw.saved.Locks[blue], lw.saved.Blocks[blue].Blocked; l.Allowed["acct-ABCD"] != "abcd" || b["acct-ABCD"] != "" {
+		t.Errorf("blocked %v, the lock allows %v", b, l.Allowed)
 	}
 
 	lw.blocks.on[blue] = map[string]bool{}
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
 	if b := lw.blocks.blocked(blue); !slices.Equal(b, []string{"acct-EFGH", "x1"}) {
 		t.Errorf("after the server lost every block, it blocks %v; want them written again, and the lifted one left", b)
@@ -294,20 +305,20 @@ func TestALockFinishesWhatACrashCutShort(t *testing.T) {
 	lw := newLockWorld(t)
 
 	// Written before the crash, not yet recorded as the bot's.
-	lw.svc.st.Locks[blue] = &Lock{Name: "MK4S Blue", By: "UADMIN", At: start,
-		Writing: map[string]string{"x1": "drift", "acct-ABCD": "abcd"}}
+	lw.svc.st.Locks[blue] = &Lock{Name: "MK4S Blue", By: "UADMIN", At: start}
+	lw.svc.st.Blocks[blue] = &PrinterBlocks{Writing: map[string]string{"x1": "drift", "acct-ABCD": "abcd"}}
 	lw.blocks.on[blue] = map[string]bool{"x1": true}
 
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
-	l := lw.saved.Locks[blue]
-	if l.Blocked["x1"] != "drift" || len(l.Writing) != 0 || !slices.Equal(lw.blocks.blocked(blue), lockedOut) {
-		t.Fatalf("after the look: lock %+v, the printer blocks %v", l, lw.blocks.blocked(blue))
+	l, pb := lw.saved.Locks[blue], lw.saved.Blocks[blue]
+	if pb.Blocked["x1"] != "drift" || len(pb.Writing) != 0 || !slices.Equal(lw.blocks.blocked(blue), lockedOut) {
+		t.Fatalf("after the look: %+v, the printer blocks %v", pb, lw.blocks.blocked(blue))
 	}
 
 	// An unlock cut short.
 	l.Lifting = true
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
 	if _, ok := lw.saved.Locks[blue]; ok || len(lw.blocks.blocked(blue)) != 0 {
 		t.Errorf("the unlock was not finished: %+v, %v", lw.saved.Locks[blue], lw.blocks.blocked(blue))
@@ -329,7 +340,7 @@ func TestLockFailures(t *testing.T) {
 	}
 
 	lw.blocks.err = nil
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
 	if b := lw.blocks.blocked(blue); !slices.Equal(b, lockedOut) {
 		t.Errorf("the next look blocked %v", b)
@@ -337,7 +348,7 @@ func TestLockFailures(t *testing.T) {
 
 	// A list without the bot's own account is not trusted: no block goes.
 	lw.accounts.list = slices.DeleteFunc(lw.accounts.list, func(a Account) bool { return a.Username == "slackbot" })
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
 	if b := lw.blocks.blocked(blue); !slices.Equal(b, lockedOut) {
 		t.Errorf("an untrusted account list changed the blocks: %v", b)
@@ -356,7 +367,7 @@ func TestLockFailures(t *testing.T) {
 	}
 
 	lw.blocks.err = nil
-	lw.svc.KeepLocks(context.Background())
+	lw.svc.KeepBlocks(context.Background())
 
 	if _, ok := lw.saved.Locks[blue]; ok || len(lw.blocks.blocked(blue)) != 0 {
 		t.Errorf("the next look did not finish the unlock: %v", lw.blocks.blocked(blue))

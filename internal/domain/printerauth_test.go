@@ -82,8 +82,8 @@ func TestSignupRecordsAnAuthorization(t *testing.T) {
 		t.Fatalf("the record holds %+v", rec)
 	}
 
-	if got := w.svc.Holders(); got[multi] != 1 {
-		t.Errorf("Holders is %v", got)
+	if got := w.svc.Rules(); len(got) != 1 || got[0].Holders != 1 {
+		t.Errorf("Rules is %+v", got)
 	}
 }
 
@@ -256,24 +256,25 @@ func TestLookupShowsAuthorizations(t *testing.T) {
 }
 
 func TestRulesLine(t *testing.T) {
-	rules := PrinterRules{{Printer: "XL Multi", Authorization: multi}, {Printer: "printer-9", Authorization: multi}}
-	holders := map[string]int{multi: 1}
+	rules := []RuleStatus{
+		{Printer: "XL Multi", Authorization: multi, Holders: 1},
+		{Printer: "Core One", Authorization: multi, Holders: 1, PrinterID: "printer-9", PrinterName: "Core One", Blocked: 4, Enforced: true},
+		{Printer: "Big One", Authorization: multi, PrinterID: "printer-8", PrinterName: "Big One"},
+	}
+	printers := []Printer{{ID: "printer-9", Name: "Core One INDX"}, {ID: "printer-8", Name: "Big One"}}
 
-	got := RulesLine(rules, holders, []Printer{{ID: "printer-9", Name: "Core One INDX"}})
+	got := RulesLine(rules, printers)
 	want := "XL Multi needs " + multi + " (1 member holds it), not on the server yet; " +
-		"Core One INDX needs " + multi + " (1 member holds it). " +
-		"Recorded only: keeping the others off these printers comes in a later version."
+		"Core One INDX needs " + multi + " (1 member holds it), 4 accounts blocked. " +
+		`printer_authorizations still calls it "Core One": rename it there too; ` +
+		"Big One needs " + multi + " (0 members hold it), applied once the sweep has read every member's page, a few minutes after a start."
 
 	if got != want {
 		t.Errorf("with the fleet:\n got %q\nwant %q", got, want)
 	}
 
-	if got := RulesLine(rules, nil, nil); strings.Contains(got, "not on the server") || strings.Contains(got, "hold") {
-		t.Errorf("without the fleet or accounts: %q", got)
-	}
-
-	if got := RulesLine(rules, map[string]int{multi: 0}, []Printer{}); !strings.Contains(got, "(0 members hold it)") {
-		t.Errorf("with no holders: %q", got)
+	if got := RulesLine(rules[:1], nil); strings.Contains(got, "not on the server") || !strings.Contains(got, "not applied yet") {
+		t.Errorf("without the fleet: %q", got)
 	}
 }
 
@@ -287,10 +288,10 @@ func (w *world) bot() *Bot {
 
 func TestBotStatusShowsPrinterRules(t *testing.T) {
 	fleet := fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S Blue"}}}
-	health := Health{PrinterRules: PrinterRules{{Printer: "XL Multi", Authorization: multi}}, Holders: map[string]int{multi: 2}}
+	health := Health{Rules: []RuleStatus{{Printer: "XL Multi", Authorization: multi, Holders: 2}}}
 
 	got := BotStatus(context.Background(), health, fleet, start)
-	if v := fieldOf(Modal{Fields: got.Fields}, "Printer authorizations"); !strings.HasPrefix(v, "XL Multi needs "+multi+" (2 members hold it), not on the server yet.") {
+	if v := fieldOf(Modal{Fields: got.Fields}, "Printer authorizations"); v != "XL Multi needs "+multi+" (2 members hold it), not on the server yet." {
 		t.Errorf("bot says %q", v)
 	}
 

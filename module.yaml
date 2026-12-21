@@ -16,7 +16,7 @@ title: Slack bot
 summary: Posts printer status to Slack, and lets denhac members manage their account with /prusaconnect.
 codeowner: denhac
 kind: sink
-version: 0.14.0
+version: 0.16.1
 license: MIT
 contract_major: 1
 openapi: openapi.json
@@ -61,7 +61,7 @@ egress:
   - option: server_url
     ports: [443, 8080]
     from: process
-    why: Signs in as the bot's own account, to read camera pictures, to create and change members' accounts, and to block accounts on the printers an admin locks.
+    why: Signs in as the bot's own account, to read camera pictures, to create and change members' accounts, and to block accounts on the printers an admin locks or that need an authorization they lack.
     sends: The bot account's name and password, then camera, account and printer-block requests.
   - host: denhac.org
     from: process
@@ -118,7 +118,7 @@ options:
   - key: printer_authorizations
     type: object
     default: "{}"
-    summary: Printers that need an authorization beyond the one an account needs, by printer name or id, such as {"XL Multi":"Multi Tool 3D Printer User"}. The bot records which members hold each one at every check of their member page. Keeping the others off those printers comes in a later version.
+    summary: Printers that need an authorization beyond the one an account needs, by printer name or id, such as {"XL Multi":"Multi Tool 3D Printer User"}. The bot records which members hold each one at every check of their member page, and blocks every other account on those printers, as a lock does, once the sweep has read every member's page. Admins are never blocked.
   - key: sweep_interval
     type: duration
     default: "24h"

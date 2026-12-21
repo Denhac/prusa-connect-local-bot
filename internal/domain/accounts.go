@@ -53,8 +53,11 @@ type AccountsConfig struct {
 	// unlock. Nil turns them off.
 	Blocks Blocks
 	// PrinterRules are the printers that need an authorization beyond an
-	// account's. The bot records who holds each one (0.14.0).
+	// account's. The bot records who holds each one (0.14.0), and blocks the
+	// others on those printers (0.15.0).
 	PrinterRules PrinterRules
+	// Fleet lists the printers, to pin each rule to the printer it names.
+	Fleet PrinterLister
 }
 
 // AccountsService is the account half of the bot.
@@ -71,10 +74,13 @@ type AccountsService struct {
 	tries   map[string]int
 	confirm map[string]confirmation
 
-	lastSweep *SweepResult    // the last pass, for SweepStatus
-	lastFull  time.Time       // when the last full pass began
-	locks     map[string]Lock // a copy of the locks, for LockOf
-	holders   map[string]int  // how many members hold each rule's authorization, for Holders
+	lastSweep *SweepResult      // the last pass, for SweepStatus
+	lastFull  time.Time         // when the last full pass began
+	locks     map[string]Lock   // a copy of the locks, for LockOf
+	needs     map[string]string // the authorization each printer needs, for NeedsOf
+	rules     []RuleStatus      // the rules as the bot applies them, for Rules
+	blocks    []BlockStatus     // the bot's blocks per printer, for Blocks
+	unmatched map[string]string // rules no printer matches, warned about, by the printers' names then
 }
 
 type linkAsk struct {
@@ -124,21 +130,27 @@ func NewAccountsService(cfg AccountsConfig, st MembersState) *AccountsService {
 		st.Locks = map[string]*Lock{}
 	}
 
+	if st.Blocks == nil {
+		st.Blocks = map[string]*PrinterBlocks{}
+	}
+
+	moveLockBlocks(&st)
+
 	s := &AccountsService{
 		cfg: cfg, log: cfg.Log.With("component", "audit"), st: st,
 		asks: map[string]linkAsk{}, codes: map[string]*linkCode{}, tries: map[string]int{},
-		confirm:   map[string]confirmation{},
+		confirm: map[string]confirmation{}, unmatched: map[string]string{},
 		lastSweep: st.Sweep.Result, lastFull: st.Sweep.Last,
 	}
 	s.publishLocks()
-	s.publishHolders()
+	s.publishRules()
 
 	return s
 }
 
 func (s *AccountsService) save() {
 	s.publishLocks()
-	s.publishHolders()
+	s.publishRules()
 
 	if err := s.cfg.Save(s.st); err != nil {
 		s.log.Error("could not save the member records", "error", err)
@@ -322,6 +334,7 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 			rec.BasedOn = m.DisplayName // a change that gives the same username needs no new account
 			if len(s.noteRequest(rec, m, opSignup)) > 0 {
 				s.save()
+				s.keepBlocks(ctx) // a printer that needs it is let through at once
 			}
 
 			w := s.again(ctx, rec, acct)
@@ -480,7 +493,7 @@ func (s *AccountsService) create(ctx context.Context, ui UI, id string, r Reques
 	}
 
 	s.save()
-	s.keepLocks(ctx) // a locked printer is locked for the new account too
+	s.keepBlocks(ctx) // blocked at once on a locked printer, and on one that needs an authorization it lacks
 	s.log.Info("account created", "account", acct.Username, "slack", r.User, "replaced", old != "")
 
 	w := Modal{
@@ -590,6 +603,7 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 
 	if len(s.noteRequest(rec, m, "password")) > 0 {
 		s.save()
+		s.keepBlocks(ctx) // a printer that needs it is let through at once
 	}
 
 	accounts, err := s.cfg.Accounts.List(ctx)
@@ -699,6 +713,7 @@ func (s *AccountsService) WhoAmI(ctx context.Context, r Request) Message {
 		if page != nil {
 			if gained = s.noteRequest(rec, m, "whoami"); len(gained) > 0 {
 				s.save()
+				s.keepBlocks(ctx) // refresh: a printer that needs it is let through at once
 			}
 		}
 
@@ -908,7 +923,7 @@ func (s *AccountsService) link(ctx context.Context, slack string, lc *linkCode) 
 	s.noteRequest(rec, m, opClaim)
 	s.st.Members[m.Code] = rec
 	s.save()
-	s.keepLocks(ctx) // blocked on locked printers before it can print
+	s.keepBlocks(ctx) // blocked on locked printers, and those it lacks the authorization for, before it can print
 
 	if err := s.cfg.Accounts.SetRole(ctx, acct.ID, RoleOperator); err != nil {
 		s.log.Warn("claim: could not set the role; the journal keeps trying", "account", acct.Username, "error", err)
@@ -1584,7 +1599,7 @@ func (s *AccountsService) MakeAdminConfirm(ctx context.Context, it Interaction, 
 	s.elevated(rec, acct, it.User)
 	s.end(opElevate, c.code)
 	s.save()
-	s.keepLocks(ctx) // an admin may use a locked printer
+	s.keepBlocks(ctx) // an admin may use a locked printer
 	s.log.Info("made admin", "by", it.User, "member", rec.Username, "slack", rec.Slack)
 	_ = ui.Respond(ctx, say(rec.Username+" is an admin now. Their Slack user can use the admin commands."))
 }
@@ -1661,7 +1676,7 @@ func (s *AccountsService) UnadminConfirm(ctx context.Context, it Interaction, ui
 
 	s.unelevated(rec)
 	s.save()
-	s.keepLocks(ctx) // no longer an admin: locked out of locked printers
+	s.keepBlocks(ctx) // no longer an admin: locked out of locked printers
 	s.log.Info("admin taken away", "by", it.User, "member", rec.Username)
 	_ = ui.Respond(ctx, say(rec.Username+" is an operator again."))
 }

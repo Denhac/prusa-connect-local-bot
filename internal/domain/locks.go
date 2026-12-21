@@ -18,8 +18,10 @@ import (
 // What it has is a block: one grant, written on one printer for one account,
 // that removes everything that account's role gives it there. So a lock is a
 // block for every account that could use the printer, written by the bot's
-// admin account. The bot remembers which blocks it wrote, and unlock withdraws
-// those and no others, so a block an admin wrote by hand outlives any lock.
+// admin account. The blocks themselves are kept per printer in blocks.go,
+// shared with printers that need another authorization (0.15.0). The bot
+// remembers which blocks it wrote, and unlock withdraws those that no rule
+// still wants, so a block an admin wrote by hand outlives any lock.
 //
 // A lock is kept in step with the accounts: an account made while the printer
 // is locked is blocked too, and one made an admin is let through. That runs
@@ -50,19 +52,18 @@ type Lock struct {
 	ByName string    `json:"by_name,omitempty"`
 	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
-	// Blocked are the accounts the bot wrote a block for, by id, with their
-	// usernames. Unlock withdraws these and no others.
-	Blocked map[string]string `json:"blocked,omitempty"`
-	// Writing are blocks about to be written. After a crash, the ones the
-	// server holds are the bot's.
-	Writing map[string]string `json:"writing,omitempty"`
 	// Allowed are accounts whose block the bot wrote and an admin lifted by
-	// hand on the server. The bot leaves them able to use the printer until
-	// it is unlocked.
+	// hand on the server while the printer was locked. The bot leaves them
+	// able to use the printer until it is unlocked.
 	Allowed map[string]string `json:"allowed,omitempty"`
-	// Lifting is an unlock begun: the bot withdraws its blocks, and the
-	// record goes once none is left.
+	// Lifting is an unlock begun: the bot withdraws the blocks only the lock
+	// wanted, and the record goes once that is done.
 	Lifting bool `json:"lifting,omitempty"`
+	// Blocked and Writing are where 0.13.0 and 0.14.0 kept a lock's blocks.
+	// They move to MembersState.Blocks when the state is read, and are not
+	// written again.
+	Blocked map[string]string `json:"blocked,omitempty"`
+	Writing map[string]string `json:"writing,omitempty"`
 }
 
 // The lock's timing.
@@ -174,10 +175,18 @@ func (s *AccountsService) lockPrinter(ctx context.Context, admin, printer, name,
 	now := s.cfg.Now()
 
 	l := s.st.Locks[printer]
+	if l != nil && !l.Lifting {
+		return name + " is locked already, " + lockedLine(*l, now) + ".", false
+	}
+
+	// In step under the reason that holds now first, so a block an admin
+	// lifted by hand is kept for that reason and not taken for the lock's.
+	accounts, err := s.trustedAccounts(ctx)
+	if s.st.Blocks[printer] != nil {
+		_ = s.syncPrinter(ctx, printer, accounts, err == nil) // what fails here, the lock's own call does again
+	}
 
 	switch {
-	case l != nil && !l.Lifting:
-		return name + " is locked already, " + lockedLine(*l, now) + ".", false
 	case l != nil:
 		// An unlock that has not finished: lock it again, keeping the blocks.
 		l.Lifting, l.Name, l.By, l.ByName, l.Reason, l.At = false, name, admin, byName, reason, now
@@ -187,24 +196,26 @@ func (s *AccountsService) lockPrinter(ctx context.Context, admin, printer, name,
 		s.st.Locks[printer] = l
 	}
 
+	s.ledger(printer).Name = name
 	s.save() // the record first: what this call cannot block, the next look does
 
-	accounts, err := s.trustedAccounts(ctx)
 	if err == nil {
-		err = s.syncLock(ctx, printer, l, accounts)
+		err = s.syncPrinter(ctx, printer, accounts, true)
 	}
 
+	blocked := len(s.blocksOn(printer))
+	s.tidy(printer)
 	s.save()
 	s.log.Info("printer locked", "by", admin, "printer", name, "id", printer, "reason", reason,
-		"blocked", len(l.Blocked), "error", err)
+		"blocked", blocked, "error", err)
 
 	if err != nil {
-		return name + " is locked, but the bot could not block every account on it yet (" + count(len(l.Blocked), "account") +
+		return name + " is locked, but the bot could not block every account on it yet (" + count(blocked, "account") +
 			" blocked so far). It tries again every few minutes.", true
 	}
 
 	return name + " is locked. Only admins can use it on the printer server now; " +
-		count(len(l.Blocked), "account") + " blocked.", true
+		count(blocked, "account") + " blocked.", true
 }
 
 // unlockPrinter unlocks a printer for an admin who confirmed it. It answers
@@ -223,237 +234,53 @@ func (s *AccountsService) unlockPrinter(ctx context.Context, admin, printer stri
 	}
 
 	name := l.Name
+
+	// In step under the lock first, so a block an admin lifted by hand during
+	// it is the lock's exception, which ends now, and not the rule's.
+	// A printer a rule names keeps the rule's blocks, which need the accounts.
+	accounts, err := s.trustedAccounts(ctx)
+	trusted := err == nil
+
+	if !l.Lifting {
+		_ = s.syncPrinter(ctx, printer, accounts, trusted) // what fails here, the next call does again
+	}
+
 	l.Lifting = true
 	s.save() // the record first: what this call cannot lift, the next look does
 
-	err := s.syncLock(ctx, printer, l, nil)
-	if err == nil && len(l.Blocked) == 0 && len(l.Writing) == 0 {
+	err = s.syncPrinter(ctx, printer, accounts, trusted)
+	if err == nil {
 		delete(s.st.Locks, printer)
 	}
 
+	left := len(s.blocksOn(printer))
+	s.tidy(printer)
 	s.save()
-	s.log.Info("printer unlocked", "by", admin, "printer", name, "id", printer, "left", len(l.Blocked), "error", err)
+	s.log.Info("printer unlocked", "by", admin, "printer", name, "id", printer, "still_blocked", left, "error", err)
 
-	if err != nil {
-		return name + " is being unlocked, but the bot could not lift every block yet (" + count(len(l.Blocked), "account") +
-			" still blocked). It tries again every few minutes.", true
+	switch {
+	case errors.Is(err, errWaiting):
+		return name + " is being unlocked. Its rule waits for the bot to read every member's page, a few minutes after a start; " +
+			"the unlock finishes then.", true
+	case err != nil:
+		return name + " is being unlocked, but the bot could not lift every block yet. It tries again every few minutes.", true
+	}
+
+	if need := s.ruleNeeds(printer); need != "" {
+		return name + " is unlocked. Members with " + need + " can use it again.", true
 	}
 
 	return name + " is unlocked. Members can use it again.", true
 }
 
-// syncLock brings one lock in step with the server and the accounts. An
-// unlock withdraws every block the bot wrote; a lock blocks each account in
-// lockable that the server does not already block. It answers the last call
-// that failed, and the next look tries it again.
-func (s *AccountsService) syncLock(ctx context.Context, printer string, l *Lock, accounts []Account) error {
-	held, err := s.cfg.Blocks.Blocked(ctx, printer)
-	if err != nil {
-		return err //nolint:wrapcheck // the port's own error.
+// ruleNeeds is the authorization the rule pinned to a printer needs, while the
+// bot blocks for it, with the writer's lock held.
+func (s *AccountsService) ruleNeeds(printer string) string {
+	if pb := s.st.Blocks[printer]; pb != nil && pb.Rule != nil && s.enforced(pb.Rule.Authorization) {
+		return pb.Rule.Authorization
 	}
 
-	onServer := map[string]bool{}
-	for _, id := range held {
-		onServer[id] = true
-	}
-
-	if l.Blocked == nil {
-		l.Blocked = map[string]string{}
-	}
-
-	if l.Allowed == nil {
-		l.Allowed = map[string]string{}
-	}
-
-	// Blocks a crash cut short: the ones the server holds are the bot's.
-	for id, username := range l.Writing {
-		if onServer[id] {
-			l.Blocked[id] = username
-		}
-	}
-
-	l.Writing = nil
-
-	var want map[string]Account
-	if !l.Lifting {
-		want = s.lockable(accounts)
-	}
-
-	failed := s.keepOwnBlocks(ctx, printer, l, want, onServer)
-
-	if l.Lifting {
-		return failed
-	}
-
-	for id := range l.Allowed {
-		if find(accounts, id) == nil {
-			delete(l.Allowed, id) // the account is gone
-		}
-	}
-
-	var write []Account
-
-	for _, id := range slices.Sorted(maps.Keys(want)) {
-		if !onServer[id] && l.Blocked[id] == "" && l.Allowed[id] == "" {
-			write = append(write, want[id])
-		}
-	}
-
-	if len(write) == 0 {
-		return failed
-	}
-
-	l.Writing = map[string]string{}
-	for _, a := range write {
-		l.Writing[a.ID] = a.Username
-	}
-
-	s.save()
-
-	for _, a := range write {
-		wrote, err := s.cfg.Blocks.Block(ctx, printer, a)
-
-		switch {
-		case err != nil:
-			failed = err
-		case wrote:
-			l.Blocked[a.ID] = a.Username
-		}
-	}
-
-	l.Writing = nil
-
-	return failed
-}
-
-// keepOwnBlocks goes through the blocks the bot wrote: it withdraws the ones
-// no longer wanted (an unlock, an account made an admin or deleted), and takes
-// in the ones an admin lifted by hand. A wanted block that is gone is a lift
-// by hand only when some of the bot's blocks are still there: all gone at
-// once is a server that lost them, such as one restored from a backup, and
-// they are written again.
-func (s *AccountsService) keepOwnBlocks(
-	ctx context.Context, printer string, l *Lock, want map[string]Account, onServer map[string]bool,
-) error {
-	lost := !l.Lifting && len(l.Blocked) > 1 && !slices.ContainsFunc(slices.Collect(maps.Keys(l.Blocked)),
-		func(id string) bool { return onServer[id] })
-
-	var failed error
-
-	for _, id := range slices.Sorted(maps.Keys(l.Blocked)) {
-		a, wanted := want[id]
-
-		switch {
-		case wanted && onServer[id]:
-			l.Blocked[id] = a.Username // a username may change
-		case wanted && lost:
-			delete(l.Blocked, id) // written again below
-		case wanted:
-			s.log.Info("lock: an admin lifted a block on the server by hand; the account keeps the printer until it is unlocked",
-				"printer", l.Name, "account", l.Blocked[id])
-			l.Allowed[id] = l.Blocked[id]
-			delete(l.Blocked, id)
-		case !onServer[id]:
-			delete(l.Blocked, id) // gone already
-		default:
-			if err := s.cfg.Blocks.Unblock(ctx, printer, id); err != nil {
-				failed = err
-
-				continue
-			}
-
-			delete(l.Blocked, id)
-		}
-	}
-
-	if lost {
-		s.log.Warn("lock: every block the bot wrote on the printer is gone from the server; writing them again",
-			"printer", l.Name)
-	}
-
-	return failed
-}
-
-// keepLocks brings every lock in step, with the writer's lock held. It runs
-// after each account change the bot makes, and every lockTick.
-func (s *AccountsService) keepLocks(ctx context.Context) {
-	if len(s.st.Locks) == 0 || s.cfg.Blocks == nil {
-		return
-	}
-
-	accounts, err := s.trustedAccounts(ctx)
-	if err != nil {
-		s.log.Warn("lock: cannot read the accounts; the locks are kept in step at the next look", "error", err)
-
-		return
-	}
-
-	for _, printer := range slices.Sorted(maps.Keys(s.st.Locks)) {
-		l := s.st.Locks[printer]
-
-		before := len(l.Blocked)
-		if err := s.syncLock(ctx, printer, l, accounts); err != nil {
-			s.log.Warn("lock: could not keep a lock in step; the next look tries again", "printer", l.Name, "error", err)
-		} else if l.Lifting && len(l.Blocked) == 0 {
-			delete(s.st.Locks, printer)
-			s.log.Info("lock: an unlock cut short was finished", "printer", l.Name)
-
-			continue
-		}
-
-		if after := len(l.Blocked); after != before {
-			s.log.Info("lock: kept in step with the accounts", "printer", l.Name, "blocked", after, "was", before)
-		}
-	}
-
-	s.save()
-}
-
-// KeepLocks brings every lock in step now.
-func (s *AccountsService) KeepLocks(ctx context.Context) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.keepLocks(ctx)
-}
-
-// RunLocks keeps the locks in step until ctx ends.
-func (s *AccountsService) RunLocks(ctx context.Context) {
-	if s.cfg.Blocks == nil {
-		return
-	}
-
-	timer := time.NewTimer(lockFirst)
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-
-		s.KeepLocks(ctx)
-		timer.Reset(lockTick)
-	}
-}
-
-// ownBlocks are the blocks the bot wrote for locks, by account id, as the
-// sweep's report of hand-written grants spells them.
-func (s *AccountsService) ownBlocks() map[string]map[string]bool {
-	out := map[string]map[string]bool{}
-
-	for printer, l := range s.st.Locks {
-		for id := range l.Blocked {
-			if out[id] == nil {
-				out[id] = map[string]bool{}
-			}
-
-			out[id]["blocked on device:"+printer] = true
-		}
-	}
-
-	return out
+	return ""
 }
 
 // lockedLine says who locked a printer, when and why.

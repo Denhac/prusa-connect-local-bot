@@ -282,7 +282,7 @@ func TestRenderButtonsAndLink(t *testing.T) {
 // TestModalPicksOne draws a pick of one as radio buttons, past 10 as a menu,
 // a person as a user picker, and a message's parts in a window.
 func TestModalPicksOne(t *testing.T) {
-	few := []domain.Choice{{Value: "status", Label: "status", Detail: "Tick printers."}, {Value: "bot", Label: "bot"}}
+	few := []domain.Choice{{Value: "status", Label: "status", Detail: "Choose printers."}, {Value: "bot", Label: "bot"}}
 
 	encoded, err := json.Marshal(modalView(domain.Modal{
 		Title: "Printer bot", Callback: "menu", Submit: "Next", Footer: "Or type it.",
@@ -298,7 +298,7 @@ func TestModalPicksOne(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		`"type":"radio_buttons"`, `"action_id":"command"`, `"text":"Tick printers."`,
+		`"type":"radio_buttons"`, `"action_id":"command"`, `"text":"Choose printers."`,
 		`"type":"users_select"`, `"action_id":"who"`, `"text":"Or type it."`, `*Admins*`, `"action_id":"suspend-confirm"`,
 		`"submit":{"type":"plain_text","text":"Next"`,
 	} {

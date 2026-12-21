@@ -74,6 +74,11 @@ type SweepState struct {
 	Deletes []time.Time `json:"deletes,omitempty"`
 	// Result is what the last pass did.
 	Result *SweepResult `json:"result,omitempty"`
+	// Recorded are the authorizations printer rules named at the last full
+	// pass, which read every member's page for them. A rule's blocks wait
+	// for its authorization to be here, so that its holders are known first
+	// (0.15.0).
+	Recorded []string `json:"recorded,omitempty"`
 }
 
 // SweepResult is what one pass did.
@@ -143,7 +148,9 @@ func (s *AccountsService) SweepOnce(ctx context.Context) SweepResult {
 	now := s.cfg.Now()
 
 	s.mu.Lock()
-	full := s.cfg.Sweep.Interval > 0 && now.Sub(s.st.Sweep.Last) >= s.cfg.Sweep.Interval
+	// A rule naming an authorization no full pass has read for yet makes this
+	// look a full pass, so its holders are known before anyone is blocked.
+	full := s.cfg.Sweep.Interval > 0 && (now.Sub(s.st.Sweep.Last) >= s.cfg.Sweep.Interval || s.unrecorded())
 	codes := s.dueChecks(now, full)
 	due := full || len(codes) > 0 || len(s.st.Journal) > 0 || s.deletesDue(now)
 	s.mu.Unlock()
@@ -275,6 +282,16 @@ func (s *AccountsService) apply(ctx context.Context, now time.Time, full bool, c
 		res.Drift = s.drift(accounts)
 		s.st.Sweep.Last = now
 
+		// A pass that read nearly every page knows the holders. One that
+		// could not, or that the breaker held, is tried again at the next
+		// look, and no rule it was to open blocks anyone meanwhile.
+		if res.CannotTell*10 <= res.Checked {
+			s.st.Sweep.Recorded = s.cfg.PrinterRules.Authorizations()
+		} else if s.unrecorded() {
+			s.log.Warn("sweep: too few member pages could be read to start blocking for a new printer authorization; the next look tries again",
+				"checked", res.Checked, "cannot_tell", res.CannotTell)
+		}
+
 		for _, code := range sortedCodes(s.st.Members) {
 			held = append(held, Account{ID: s.st.Members[code].AccountID, Username: s.st.Members[code].Username})
 		}
@@ -282,6 +299,7 @@ func (s *AccountsService) apply(ctx context.Context, now time.Time, full bool, c
 
 	s.st.Sweep.Result = res
 	s.save()
+	s.keepBlocks(ctx) // authorizations gained or lost, accounts deleted, and a rule's first full pass
 
 	return held
 }
@@ -314,6 +332,12 @@ func (s *AccountsService) record(checks map[string]checked, res *SweepResult) {
 			ch := s.noteHolds(rec, c.m, c.at, true, distrust)
 			res.Gained += len(ch.gained)
 			res.Lost += len(ch.lost)
+			res.Held += len(ch.held)
+
+			for _, name := range ch.held {
+				s.log.Info("sweep: an authorization would be gone, held by sweep_max_changes 0",
+					"member", rec.Username, "authorization", name)
+			}
 
 			for _, name := range ch.gained {
 				s.log.Info("authorization recorded", "member", rec.Username, "authorization", name, "via", "sweep")

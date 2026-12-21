@@ -16,7 +16,7 @@ make race    # the same tests under the race detector (needs a C compiler)
 
 | where | what it covers |
 |---|---|
-| `internal/domain` | the commands, the help text, the notification reducer, signup, password, link, suspend, admin, locks, the printer authorization records, the journal and recovery, and the sweep. Fakes for every port, and a clock the test moves |
+| `internal/domain` | the commands, the help text, the notification reducer, signup, password, link, suspend, admin, locks, the printer authorization records and their blocks, the journal and recovery, and the sweep. Fakes for every port, and a clock the test moves |
 | `internal/slack` | Block Kit rendering against golden files, the runner, the poster, profile reads |
 | `internal/serverhttp` | the sign-in and the account, camera and grant routes, against a fake server in the shape of 0.1.0-beta.2, which beta.3 kept. It checks that no admin account and not the bot's own is changed |
 | `internal/verify` | the denhac page parser and the profile reading, against made-up pages in `testdata/denhac/` |
@@ -164,32 +164,46 @@ Use a test member account and a printer nobody is printing on.
 - [ ] Crash recovery: restart the server just after confirming a lock. Within a few
       minutes of the start, every member account is blocked.
 
-### Printers that need another authorization (0.14.0)
+### Printers that need another authorization (0.14.0, 0.15.0)
 
-Use a test member whose denhac page lists "Multi Tool 3D Printer User", and one whose
-page does not. Nothing is blocked in this version: these lines check the records only.
+Use a test member whose denhac page lists "Multi Tool 3D Printer User" (the holder),
+a test member whose page does not (the other), and a printer nobody is printing on.
 
 - [ ] Set `printer_authorizations` to `{"Future XL": "Multi Tool 3D Printer User"}`.
       After the restart, `bot` shows "Future XL needs Multi Tool 3D Printer User
-      (0 members hold it), not on the server yet. Recorded only: …".
+      (… members hold it), not on the server yet".
 - [ ] Try `{"Future XL": "3D Printer User"}`. The module refuses to start, and the
       instance shows why, naming `printer_authorizations`. Put the good value back at
       once: three failed starts in an hour switch the module off.
-- [ ] `refresh` as the member who holds it: "Recorded now: Multi Tool 3D Printer
-      User.", and its field says yes. `bot` counts 1 member, and `audit.log` has
-      `authorization recorded` with `via=whoami`. A second `refresh` records nothing
-      new.
-- [ ] `refresh` as the other member: the field says no.
-- [ ] `lookup <member>` as an admin shows the authorization "since …".
-- [ ] After the next full sweep, `bot` counts every member whose page lists it, and the
-      `sweep` log line has `gained=`.
-- [ ] Name a printer the server has, such as `{"MK4S Blue": "Multi Tool 3D Printer
-      User"}`. `bot` no longer says "not on the server yet", and the printer's Printer
-      tab shows no new block.
-- [ ] Set the setting back to `{}`. `bot` no longer shows the field.
+- [ ] Name the test printer instead, such as `{"MK4S Blue": "Multi Tool 3D Printer
+      User"}`. Right after the restart `bot` says "applied once the sweep has read
+      every member's page", and the printer's Printer tab shows no new block.
+- [ ] Within about 5 minutes the log has a `sweep` line with `full=true`, and `bot`
+      says "… accounts blocked". The Printer tab lists a block for the other member
+      and for any operator made by hand, none for the holder, an admin or `slackbot`.
+- [ ] Signed in as the other member, the printer is gone from their list. As the
+      holder, it is there and takes a print. In #bots, `status` shows it "needs Multi
+      Tool 3D Printer User".
+- [ ] `whoami` as the other member says they cannot use the printer and to run
+      `refresh`. As the holder it says "yes, for MK4S Blue". `lookup` shows the
+      holder's authorization "since …".
+- [ ] Lift the other member's block by hand on the Printer tab, then save any setting
+      to restart the module. A minute later it is still lifted, and the log has `an
+      admin lifted a block … while the rule names it`.
+- [ ] `lock` the printer, then `unlock` it. Locked, the holder is blocked too. The
+      unlock answers, and posts in #bots, that members with the authorization can use
+      it again; the holder's block is gone and the other's stays lifted.
+- [ ] Rename the printer on the server. `bot` says `printer_authorizations still calls
+      it "MK4S Blue": rename it there too`, and after a restart the blocks are all
+      still there. Rename it back.
+- [ ] `bot`'s Blocks line lists the printer with its blocks and "needs Multi Tool 3D
+      Printer User".
+- [ ] Set `printer_authorizations` back to `{}`. A minute after the restart every block
+      the bot wrote on the printer is gone, and `bot`'s Blocks line says "none".
 
 **Losing an authorization takes at least 20 hours**, as a lapse does. The unit tests
-in `internal/domain/printerauth_test.go` cover the timing and the breaker.
+in `internal/domain/printerauth_test.go` and `blocks_test.go` cover the timing, the
+breaker, the pins and the interplay with locks.
 
 ### Files and backups
 

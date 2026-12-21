@@ -2,7 +2,6 @@ package domain
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,10 +13,10 @@ import (
 // printers. A printer the setting printer_authorizations names needs one more
 // as well, such as "Multi Tool 3D Printer User".
 //
-// What is here is the groundwork (0.14.0): the rules, and a record of which
-// members hold each authorization a rule names, kept by every check of their
-// member page. Keeping the others off those printers comes next, with the
-// blocks a lock already writes. Until then a rule changes nobody's access.
+// This file is the rules, and a record of which members hold each
+// authorization a rule names, kept by every check of their member page
+// (0.14.0). The blocks that keep the others off those printers are in
+// blocks.go (0.15.0).
 //
 // A check adds an authorization at once, whoever asked for it: the person's
 // own signup, password, link or whoami (refresh), or the sweep. Only the sweep
@@ -118,9 +117,10 @@ func (r *MemberRecord) missingHolds() bool {
 	return false
 }
 
-// holdsChange is what one check changed in a record's holds.
+// holdsChange is what one check changed in a record's holds. held are losses
+// sweep_max_changes 0 kept back.
 type holdsChange struct {
-	gained, lost []string
+	gained, lost, held []string
 }
 
 // noteHolds keeps what one check of a member page found about the
@@ -167,11 +167,15 @@ func (s *AccountsService) noteHolds(rec *MemberRecord, m Membership, at time.Tim
 				first = h.Missing[0]
 			}
 
-			if at.Sub(first) >= recheckAfter {
+			switch {
+			case at.Sub(first) < recheckAfter:
+				h.Missing = []time.Time{first, at}
+			case s.cfg.Sweep.MaxChanges == 0: // "changes nothing and only reports"
+				h.Missing = []time.Time{first, at}
+				ch.held = append(ch.held, name)
+			default:
 				delete(rec.Holds, key)
 				ch.lost = append(ch.lost, name)
-			} else {
-				h.Missing = []time.Time{first, at}
 			}
 		}
 	}
@@ -197,7 +201,7 @@ func (s *AccountsService) noteRequest(rec *MemberRecord, m Membership, via strin
 }
 
 // distrusted are the authorizations a full pass takes from nobody: each that
-// at least breakerMin of the members checked held, and that none of their
+// at least holdBreakerMin of the members checked held, and that none of their
 // pages lists now. That is an authorization renamed at denhac, or a changed
 // page, rather than all of them losing it at once.
 func (s *AccountsService) distrusted(checks map[string]checked, full bool) map[string]bool {
@@ -227,7 +231,7 @@ func (s *AccountsService) distrusted(checks map[string]checked, full bool) map[s
 			}
 		}
 
-		if held >= breakerMin && still == 0 {
+		if held >= holdBreakerMin && still == 0 {
 			out[name] = true
 		}
 	}
@@ -235,52 +239,26 @@ func (s *AccountsService) distrusted(checks map[string]checked, full bool) map[s
 	return out
 }
 
-// Holders are how many members hold each authorization a rule names, as a
-// copy, for the bot command.
-func (s *AccountsService) Holders() map[string]int {
-	s.pending.Lock()
-	defer s.pending.Unlock()
-
-	return maps.Clone(s.holders)
-}
-
-// publishHolders counts the holders for Holders. It runs at every save, with
-// the writer's lock held.
-func (s *AccountsService) publishHolders() {
-	names := s.cfg.PrinterRules.Authorizations()
-
-	view := make(map[string]int, len(names))
-	for _, name := range names {
-		view[name] = 0
-	}
-
-	for _, rec := range s.st.Members {
-		for _, name := range names {
-			if _, h := holdOf(rec, name); h != nil {
-				view[name]++
-			}
-		}
-	}
-
-	s.pending.Lock()
-	s.holders = view
-	s.pending.Unlock()
-}
-
 // holdFields are a member's authorizations that a rule names, one field each,
-// for whoami. page is the check just made, or nil when it could not be read.
+// for whoami, with the printers each one opens. page is the check just made,
+// or nil when it could not be read. The writer's lock is held.
 func (s *AccountsService) holdFields(rec *MemberRecord, page *Membership) []Field {
 	var fields []Field
 
 	for _, name := range s.cfg.PrinterRules.Authorizations() {
 		_, h := holdOf(rec, name)
+		printers := s.ruledPrinters(name)
 
 		value := "no"
 
 		switch {
+		case h == nil && len(printers) > 0:
+			value = "no, so you cannot use " + orList(printers) + ". Once denhac gives it to you, run " + SlashCommand + " refresh"
 		case h == nil:
 		case page != nil && !lists(*page, name):
 			value = "yes, but your member page does not list it now. If it still does not in a day, the bot takes it away"
+		case len(printers) > 0:
+			value = "yes, for " + andList(printers)
 		default:
 			value = "yes"
 		}
@@ -289,6 +267,21 @@ func (s *AccountsService) holdFields(rec *MemberRecord, page *Membership) []Fiel
 	}
 
 	return fields
+}
+
+// andList and orList join names as a sentence does.
+func andList(names []string) string { return joinList(names, "and") }
+func orList(names []string) string  { return joinList(names, "or") }
+
+func joinList(names []string, word string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+
+	return strings.Join(names[:len(names)-1], ", ") + " " + word + " " + names[len(names)-1]
 }
 
 // holdLookup are a member's authorizations that a rule names, for lookup.
@@ -312,40 +305,103 @@ func (s *AccountsService) holdLookup(rec *MemberRecord, now time.Time) []Field {
 	return fields
 }
 
-// RulesLine says, for the bot command, which printers need which
-// authorization, how many members hold each, and which printers the server
-// does not have yet. printers is nil when the fleet could not be read.
-func RulesLine(rules PrinterRules, holders map[string]int, printers []Printer) string {
+// RulesLine says, for the bot command, how the bot applies each rule: the
+// printer it is pinned to, how many members hold the authorization, and how
+// many accounts are blocked, or why nothing is blocked yet. printers is nil
+// when the fleet could not be read.
+func RulesLine(rules []RuleStatus, printers []Printer) string {
 	parts := make([]string, 0, len(rules))
 
 	for _, r := range rules {
 		label := r.Printer
-		found := printers == nil
+		if r.PrinterName != "" {
+			label = r.PrinterName
+		}
 
-		for _, p := range printers {
-			if got, ok := (PrinterRules{r}).of(p); ok && got == r {
-				label, found = p.Label(), true
+		var here *Printer
 
-				break
+		for i := range printers {
+			if r.PrinterID != "" && printers[i].ID == r.PrinterID {
+				here, label = &printers[i], printers[i].Label()
 			}
 		}
 
-		part := label + " needs " + r.Authorization
-		if n, ok := holders[r.Authorization]; ok {
-			verb := " hold it)"
-			if n == 1 {
-				verb = " holds it)"
-			}
-
-			part += " (" + count(n, "member") + verb
+		verb := " hold it"
+		if r.Holders == 1 {
+			verb = " holds it"
 		}
 
-		if !found {
+		part := label + " needs " + r.Authorization + " (" + count(r.Holders, "member") + verb + ")"
+
+		switch {
+		case r.PrinterID == "" && printers != nil && !slices.ContainsFunc(printers, func(p Printer) bool {
+			return p.ID == r.Printer || (p.Name != "" && strings.EqualFold(p.Name, r.Printer))
+		}):
 			part += ", not on the server yet"
+			if near := similar(r.Printer, printers); len(near) > 0 {
+				part += " (no printer is named exactly that; similar: " + strings.Join(near, ", ") + ")"
+			}
+		case r.Gone:
+			part += ", but the printer is not on the server's list for the bot any more; its " + count(r.Blocked, "block") +
+				" are left as they are"
+		case r.PrinterID == "":
+			part += ", not applied yet; the bot looks every few minutes"
+		case !r.Enforced:
+			part += ", applied once the sweep has read every member's page, a few minutes after a start"
+		default:
+			part += ", " + count(r.Blocked, "account") + " blocked"
+		}
+
+		if here != nil && here.ID != r.Printer && !strings.EqualFold(here.Name, r.Printer) {
+			part += ". printer_authorizations still calls it \"" + r.Printer + "\": rename it there too"
 		}
 
 		parts = append(parts, part)
 	}
 
-	return strings.Join(parts, "; ") + ". Recorded only: keeping the others off these printers comes in a later version."
+	return strings.Join(parts, "; ") + "."
+}
+
+// BlocksLine says, for the bot command, which printers carry blocks the bot
+// wrote, how many, and why: "none" when there are none, which is what to wait
+// for before going back to a release before 0.15.0.
+func BlocksLine(blocks []BlockStatus) string {
+	if len(blocks) == 0 {
+		return "none"
+	}
+
+	parts := make([]string, 0, len(blocks))
+
+	for _, b := range blocks {
+		name := b.Name
+		if name == "" {
+			name = b.PrinterID
+		}
+
+		var why []string
+		if b.Locked {
+			why = append(why, "locked")
+		}
+
+		if b.Authorization != "" {
+			why = append(why, "needs "+b.Authorization)
+		}
+
+		part := name + ": " + count(b.Blocked, "account")
+		if len(why) > 0 {
+			part += " (" + strings.Join(why, ", ") + ")"
+		}
+
+		if b.Excepted > 0 {
+			part += ", " + count(b.Excepted, "account") + " let through by hand"
+		}
+
+		if b.Gone {
+			part += ", not on the server's list for the bot"
+		}
+
+		parts = append(parts, part)
+	}
+
+	return strings.Join(parts, "; ")
 }

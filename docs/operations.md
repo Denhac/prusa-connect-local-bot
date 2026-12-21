@@ -248,20 +248,67 @@ the server shows it, or by its id:
 {"XL Multi": "Multi Tool 3D Printer User"}
 ```
 
-You can set it before the printer is on the server. `bot` lists each rule, how many
-members hold its authorization, and "not on the server yet" until the server has a
-printer of that name. **If you rename the printer on the server, rename it here too.**
+You can set it before the printer is on the server. `bot` lists each rule: the
+printer, how many members hold its authorization, how many accounts are blocked, and
+"not on the server yet" until the server has a printer of that name.
 
-**What 0.14.0 does with it:** it records who holds the authorization. It does not yet
-keep anyone off those printers; that comes in a later version.
+**What members see.** A member without the authorization loses that printer from their
+printer list in the web app, camera included, and can send it nothing, as with a
+lock. In #bots, `status` shows it as "needs Multi Tool 3D Printer User", and `whoami`
+tells them which printers they cannot use and to run `refresh` once denhac gives them
+the authorization. Members who hold it, and admins, use the printer as before.
+
+**When it starts.** After you save the setting the module restarts, and within a few
+minutes the sweep reads every member's page for the new authorization. Only then are
+the others blocked, so a holder is never blocked while the bot does not know yet.
+`bot` says "applied once the sweep has read every member's page" until then. If
+denhac cannot be reached, the sweep tries again every hour until it can read at least
+9 pages in 10, and nobody is blocked meanwhile. Changing the authorization's name in
+the setting works the same way, and leaves the printer's blocks as they are until
+then.
+
+**Name the printer exactly as the server shows it.** The server names a new printer
+"<model> <serial>" until you rename it, so a rule written ahead, such as "Prusa XL",
+matches nothing until the printer is renamed to that, or the rule is changed to its
+name or id. Until then the rule blocks nobody: `bot` says "not on the server yet" and
+names printers with a similar name, and the log warns once.
+
+**How often.** The bot keeps a printer that only a rule holds in step a minute after
+every restart and then once a day, and at once after anything it does itself (signup,
+`refresh`, `admin`, the sweep). So an operator account made by hand in the web app, or
+a printer that newly matches a rule, can reach the printer for up to a day; restart
+the module (save any setting) to apply it at once. Locked printers are still checked
+every 5 minutes.
+
+**Letting one person use it without the authorization:** lift their block by hand on
+the printer's Printer tab, as with a lock. The bot leaves it lifted while the rule
+names the printer. A lock on the printer blocks them again for the lock's time.
+
+**A lock on such a printer** blocks everyone but admins, as any lock does. The unlock
+gives the printer back to the members who hold the authorization only, and says so.
+
+**Renaming the printer** on the server keeps it blocked: the bot remembers which
+printer the name matched. `bot` then says to rename it in `printer_authorizations`
+too. **Removing a rule** lifts every block the bot wrote for it a minute after the
+restart.
+
+**A printer gone from the bot's list**, such as one retired when it was registered
+again, keeps its blocks: the bot leaves them as they are and `bot` says so. A rule
+naming it by name moves to the printer that now has the name.
+
+**`bot`'s Blocks line** lists every block the bot wrote, per printer and why, and the
+accounts let through by hand. It says "none" when there are none.
+
+**Who holds the authorization:**
 - A member's authorizations are read from their denhac page at `signup`, `password`,
   `link` and `whoami`, and by the daily sweep. A member who has just been given the
   authorization runs `/prusaconnect refresh` (the same as `whoami`) for it to count at
   once.
 - The sweep takes an authorization away when the member page has not listed it on two
   checks at least 20 hours apart. If every member who held it loses it in one full
-  sweep (4 or more of them), nobody loses it, and `bot` says its name may have changed
-  at denhac.
+  sweep (2 or more of them), nobody loses it, and `bot` says its name may have changed
+  at denhac. With `sweep_max_changes` at `0` nobody loses it either: the sweep only
+  reports it, as held.
 - `lookup` shows, for each such authorization, since when the member has held it.
 
 ## The membership sweep
@@ -286,7 +333,7 @@ Once a day by default, the bot reads every member's denhac page.
 
 | to | set |
 |---|---|
-| Watch a first run without changing anything | `sweep_max_changes` to `0`. `bot` and the log show what would have been held |
+| Watch a first run without changing anything | `sweep_max_changes` to `0`. Nothing is turned off, deleted, or loses an authorization; `bot` and the log show what would have been held |
 | Pause it | `sweep_interval` to `0` |
 | Check monthly instead | `sweep_interval` to `720h`. A member with a failed check is still checked again 20 hours later |
 | Never delete accounts | `delete_after` to `0` |
@@ -356,6 +403,11 @@ Both settings take effect when saved; the module restarts on its own. Run
   `index.json`, or the marketplace. `from` must name that folder.
 - **The state file has been schema 2 since 0.3.0.** Going back to a release before
   0.3.0 is not supported.
+- **Before going back to a release before 0.15.0, unlock every printer and empty
+  `printer_authorizations`, then wait until the Blocks line of `bot` says "none"** (a
+  minute after the restart). An
+  older release does not read the blocks a rule wrote, and its unlock would lift
+  none of them. Otherwise lift them by hand on each printer's Printer tab.
 - **Going back to a release before 0.14.0 forgets which members hold the
   authorizations in `printer_authorizations`.** 0.14.0 or later learns them again at
   each member's next check, so the daily sweep restores them within a day.
@@ -378,6 +430,9 @@ Both settings take effect when saved; the module restarts on its own. Run
 | `signup` says the bot "cannot check your membership" | denhac.org or Slack did not answer, or the member page's layout changed | try later. If it lasts, see whether the page changed (`internal/verify`) |
 | `bot`: the sweep says "no member checked qualifies…" | the breaker held a full sweep | look at a member page by hand. If the authorization was renamed, set `verify.authorization` |
 | `bot`: the sweep says "no member who held … has it on their page now" | the breaker kept a full sweep from taking an authorization from everyone at once | look at a member page by hand. If denhac renamed the authorization, change it in `printer_authorizations` |
+| A member says a printer is gone from their list | the printer is locked, or a rule says it needs an authorization they do not hold | `status` in #bots says which. A member just given the authorization runs `/prusaconnect refresh` |
+| A member who holds the authorization is still blocked | their page has not been read since denhac gave it, or an admin let them through by hand during a lock that is still on | they run `refresh`; `lookup` shows whether the bot records the authorization |
+| `bot`: a printer authorization says "applied once the sweep has read every member's page" for longer than a few minutes | the sweep is waiting on denhac, or its account list could not be read | wait for the next look; the log's `sweep` lines say why |
 | `bot`: a printer authorization says "not on the server yet" for a printer that is there | the name in `printer_authorizations` is not the printer's name on the server | use the printer's name exactly as `status` shows it, or its id |
 | `lock` says the bot "could not block every account on it yet" | the server refused a block, or the account list could not be read | nothing: the bot tries again every 5 minutes. If it lasts, the log's `lock:` lines say why |
 | A member still sees a locked printer | they are an admin, a block was lifted by hand, or their account was made in the last 5 minutes | look at the printer's Printer tab in the web app |

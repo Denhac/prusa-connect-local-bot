@@ -367,7 +367,7 @@ func (b *Bot) statusPicker(ctx context.Context, r Request, ui UI) (Message, bool
 
 	_ = ui.UpdateModal(ctx, id, Modal{
 		Title:  "Printer status",
-		Lines:  []string{"Tick the printers to look at."},
+		Lines:  []string{"Choose the printers to look at."},
 		Inputs: inputs, Callback: statusPick, Submit: "Show", Meta: r.Channel,
 	})
 
@@ -448,6 +448,8 @@ func (b *Bot) statusLine(ctx context.Context, p Printer) string {
 			if l.Reason != "" {
 				locked += ": " + l.Reason
 			}
+		} else if need := b.cfg.Accounts.NeedsOf(p.ID); need != "" {
+			locked = "needs " + need
 		}
 	}
 
@@ -517,7 +519,7 @@ func (b *Bot) jobs(ctx context.Context, r Request, args []string, ui UI) Message
 
 	_, err = ui.OpenModal(ctx, Modal{
 		Title:    "Last prints",
-		Lines:    []string{"Tick the printers whose last prints to show."},
+		Lines:    []string{"Choose the printers whose last prints to show."},
 		Inputs:   []Input{{ID: "printers", Label: "Printers", Choices: choices}},
 		Callback: jobsPick, Submit: "Show", Meta: r.Channel,
 	})
@@ -680,7 +682,7 @@ func (b *Bot) snapPicker(ctx context.Context, r Request, ui UI, withCamera []Pri
 
 	_, err := ui.OpenModal(ctx, Modal{
 		Title:    "Camera pictures",
-		Lines:    []string{"Tick the printers whose camera pictures to post in #bots."},
+		Lines:    []string{"Choose the printers whose camera pictures to post in #bots."},
 		Inputs:   []Input{{ID: "printers", Label: "Printers", Choices: choices}},
 		Callback: snapPick, Submit: "Post", Meta: r.Channel,
 	})

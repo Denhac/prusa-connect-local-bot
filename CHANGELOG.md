@@ -4,6 +4,89 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.16.1 - 2026-12-20
+
+- The printer windows and the help say "Choose" where they said "Tick": "Choose
+  printers and see their last prints", "Choose the printers to lock", and so on, in
+  `status`, `jobs`, `snap`, `lock` and `unlock`.
+
+## 0.16.0 - 2026-12-20
+
+Fixes from an architecture review of 0.15.0, and a slower cadence for printers that
+need an authorization.
+- **A printer that only a rule holds is kept in step a minute after each start and
+  then once a day**, and at once after anything the bot does itself (signup, link,
+  `refresh`, `admin`, each sweep). 0.15.0 looked every 5 minutes. Locked printers are
+  still looked at every 5 minutes, and the 5-minute look now touches them alone.
+- **A rule that waits for the sweep leaves its printer's blocks as they are.** In
+  0.15.0 it lifted them until the sweep had read every member's page: renaming the
+  authorization in the setting, turning the sweep on, or editing a rule while the
+  printers could not be read opened the printer for some minutes. An unlock of such a
+  printer now waits too, and says so.
+- **A full sweep opens a new rule only if it could read at least 9 member pages in
+  10.** One during a denhac outage is tried again at the next hourly look, so holders
+  are not blocked because their page could not be read.
+- **Before a lock or an unlock, the printer is brought in step under the reason that
+  held until then**, so a block an admin lifted by hand keeps the reason it was lifted
+  for: lifted for the rule, it outlasts the lock; lifted during the lock, it ends with
+  it.
+- **A block write that fails stays under `writing`**, and the next look takes it for
+  the bot's own if the server holds it. Before, a write cut off by a timeout or a
+  restart could leave a block the bot would never lift. This was so for locks since
+  0.13.0.
+- **A printer gone from the bot's list is left as it is**, its blocks with it, and
+  `bot` says so. On beta.4 such a printer is retired or out of the module's sight,
+  which keeps its grants; 0.15.0 forgot it.
+- **`bot` has a Blocks line**: every block the bot wrote, per printer, with why and the
+  accounts let through by hand, or "none". It is what to wait for before going back
+  to an older release. GET /status has it as `blocks`.
+- **A rule that matches no printer** is warned about once a start and when the
+  printers change, and `bot` names printers with a similar name. The server names a
+  new printer "<model> <serial>", so a rule such as "Prusa XL" matches only once the
+  printer is renamed to that.
+- **`sweep_max_changes` 0 also holds back taking an authorization away**, and reports
+  it held.
+- **The rename breaker for an authorization trips at 2 holders**, down from 4: if
+  every holder loses it in one pass, nobody does.
+- A pass over the blocks reads the account list only when some printer needs it, and
+  stops after 2 minutes, so a server that hangs no longer holds up account commands.
+
+## 0.15.0 - 2026-12-20
+
+Printers that need a second authorization are enforced: every account without it is
+blocked on them.
+- A printer that `printer_authorizations` names is blocked for every account whose
+  member's page does not list the authorization, in any state, and for every other
+  account that is not a viewer. Admins and the bot's own account never are. It is the
+  same block a lock writes: the printer leaves those members' list in the web app,
+  camera included, and takes nothing from them.
+- Nobody is blocked until a full sweep has read every member's page for the
+  authorization. A rule naming one that no full sweep has read makes the sweep's next
+  look a full pass, a few minutes after the restart a settings change causes, so its
+  holders are never blocked while the bot does not know them yet. With the sweep off,
+  a rule applies at once.
+- `signup`, `password` and `refresh` let a new holder through at once. The sweep blocks
+  a member again once it takes the authorization away (two checks at least 20 hours
+  apart). The blocks are kept in step after every account change and every 5 minutes.
+- Locks and rules share one record of blocks per printer, `accounts.blocks` in the
+  state file. 0.13.0 and 0.14.0 kept a lock's blocks on the lock; they move there when
+  the state is read. Unlocking a printer that needs an authorization gives it back to
+  the members who hold it only, and the unlock says so in its answer and in #bots.
+- A block an admin lifts by hand on a printer that needs an authorization stays
+  lifted while the rule names the printer. One lifted during a lock lasts until the
+  unlock, as before.
+- A rule that names a printer by name is pinned to that printer's id, so renaming the
+  printer on the server lifts no block; `bot` says to rename it in the setting too.
+  The pins hold while the printers cannot be read. A printer deleted from the server is
+  forgotten.
+- `status` shows such a printer as "needs <authorization>", `whoami` names the printers
+  an authorization opens or keeps from the person, and `bot` shows per rule the holders
+  and the accounts blocked. GET /status has `rules` in place of 0.14.0's
+  `printer_rules` and `holders`.
+- **Before going back to an older release**, unlock every printer and empty
+  `printer_authorizations` until `bot` shows no blocks: an older release does not read
+  them.
+
 ## 0.14.0 - 2026-12-20
 
 Groundwork for printers that need a second authorization, such as "Multi Tool 3D

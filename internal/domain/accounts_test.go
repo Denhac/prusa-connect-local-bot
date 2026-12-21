@@ -62,9 +62,12 @@ type fakeAccounts struct {
 	roleErr   error
 	grants    map[string][]string
 	deletes   []string
+	lists     int
 }
 
 func (a *fakeAccounts) List(context.Context) ([]Account, error) {
+	a.lists++
+
 	if a.listErr != nil {
 		return nil, a.listErr
 	}

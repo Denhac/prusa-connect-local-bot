@@ -122,7 +122,7 @@ func (b *Bot) lockWindow(ctx context.Context, a *AccountsService, r Request) Mod
 	case len(choices) == 0:
 		m.Lines = []string{"Every printer is locked. " + SlashCommand + " unlock lets members use one again."}
 	default:
-		m.Lines = []string{"Tick the printers to lock.", lockMeans}
+		m.Lines = []string{"Choose the printers to lock.", lockMeans}
 		if len(locked) > 0 {
 			m.Lines = append(m.Lines, "Locked now:")
 		}
@@ -329,7 +329,7 @@ func (b *Bot) unlockWindow(ctx context.Context, a *AccountsService, r Request) M
 
 	return Modal{
 		Title:    "Unlock printers",
-		Lines:    []string{"Tick the printers members may use again."},
+		Lines:    []string{"Choose the printers members may use again."},
 		Inputs:   []Input{{ID: "printers", Label: "Locked printers", Choices: choices}},
 		Callback: unlockPick, Submit: "Unlock",
 	}
@@ -357,7 +357,7 @@ func (b *Bot) unlockConfirm(ctx context.Context, a *AccountsService, it Interact
 	_ = ui.Respond(work, say(line))
 
 	if was {
-		b.announceUnlock(work, it.User, c.name)
+		b.announceUnlock(work, it.User, c.name, a.NeedsOf(c.code))
 	}
 }
 
@@ -389,7 +389,7 @@ func (b *Bot) unlockPicked(ctx context.Context, a *AccountsService, it Interacti
 		lines = append(lines, line)
 
 		if was {
-			b.announceUnlock(ctx, it.User, p.Label())
+			b.announceUnlock(ctx, it.User, p.Label(), a.NeedsOf(p.ID))
 		}
 	}
 
@@ -414,10 +414,16 @@ func (b *Bot) announceLock(ctx context.Context, admin, name, reason string) {
 	})
 }
 
-// announceUnlock tells #bots that members may use a printer again.
-func (b *Bot) announceUnlock(ctx context.Context, admin, name string) {
+// announceUnlock tells #bots that members may use a printer again: those
+// with the authorization it needs, when a rule names it.
+func (b *Bot) announceUnlock(ctx context.Context, admin, name, needs string) {
+	who := "Members"
+	if needs != "" {
+		who = "Members with " + needs
+	}
+
 	b.announce(ctx, Message{
-		Lines:  []string{"🔓 " + name + " is unlocked. Members can use it again."},
+		Lines:  []string{"🔓 " + name + " is unlocked. " + who + " can use it again."},
 		Byline: &Byline{Text: "Unlocked by", Who: Person{Chat: admin}},
 	})
 }

@@ -19,7 +19,7 @@
     "type": "section",
     "text": {
       "type": "mrkdwn",
-      "text": "*Printers (in #bots)*\n`/prusaconnect status`  Tick printers and see what they are doing, or post it in #bots.\n`/prusaconnect jobs`  Tick printers and see their last prints.\n`/prusaconnect snap`  Tick printers and post a picture from each one's camera in #bots. Also: snapshot, cam, camera."
+      "text": "*Printers (in #bots)*\n`/prusaconnect status`  Choose printers and see what they are doing, or post it in #bots.\n`/prusaconnect jobs`  Choose printers and see their last prints.\n`/prusaconnect snap`  Choose printers and post a picture from each one's camera in #bots. Also: snapshot, cam, camera."
     }
   },
   {

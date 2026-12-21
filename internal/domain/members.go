@@ -121,6 +121,9 @@ type MembersState struct {
 	Sweep SweepState `json:"sweep,omitzero"`
 	// Locks are the printers an admin locked, by printer id.
 	Locks map[string]*Lock `json:"locks,omitempty"`
+	// Blocks are the blocks the bot wrote on each printer, by printer id, for
+	// a lock and for a printer that needs another authorization (0.15.0).
+	Blocks map[string]*PrinterBlocks `json:"blocks,omitempty"`
 }
 
 // MemberRecord is one member's account.

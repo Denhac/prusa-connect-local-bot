@@ -58,11 +58,12 @@ type Health struct {
 	Sweep string `json:"sweep,omitempty"`
 	// Missing names the settings the module still needs.
 	Missing []string `json:"missing,omitempty"`
-	// PrinterRules are the printers that need an authorization beyond an
-	// account's, and Holders how many members hold each, while accounts are
-	// on (0.14.0).
-	PrinterRules PrinterRules   `json:"printer_rules,omitempty"`
-	Holders      map[string]int `json:"holders,omitempty"`
+	// Rules are the printers that need an authorization beyond an account's,
+	// as the bot applies them, while accounts are on (0.14.0).
+	Rules []RuleStatus `json:"rules,omitempty"`
+	// Blocks are the blocks the bot wrote, per printer, for locks and rules.
+	// Nil while accounts are off; empty when there are none (0.16.0).
+	Blocks []BlockStatus `json:"blocks"`
 }
 
 // fleetTimeout bounds a fleet read made for a command, so an answer comes
@@ -87,8 +88,12 @@ func BotStatus(ctx context.Context, health Health, fleet Fleet, now time.Time) M
 	printers, err := visible(ctx, fleet)
 	fields = append(fields, Field{Label: "Printers", Value: printersLine(printers, err)})
 
-	if len(health.PrinterRules) > 0 {
-		fields = append(fields, Field{Label: "Printer authorizations", Value: RulesLine(health.PrinterRules, health.Holders, printers)})
+	if len(health.Rules) > 0 {
+		fields = append(fields, Field{Label: "Printer authorizations", Value: RulesLine(health.Rules, printers)})
+	}
+
+	if health.Blocks != nil {
+		fields = append(fields, Field{Label: "Blocks", Value: BlocksLine(health.Blocks)})
 	}
 
 	if len(health.Missing) > 0 {
