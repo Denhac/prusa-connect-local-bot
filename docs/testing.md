@@ -16,9 +16,9 @@ make race    # the same tests under the race detector (needs a C compiler)
 
 | where | what it covers |
 |---|---|
-| `internal/domain` | the commands, the help text, the notification reducer, signup, password, link, suspend, admin, locks, the printer authorization records and their blocks, the journal and recovery, and the sweep. Fakes for every port, and a clock the test moves |
+| `internal/domain` | the commands, the help text, the notification reducer, who a print names, signup, password, link, suspend, admin, locks, the printer authorization records and their blocks, the journal and recovery, and the sweep. Fakes for every port, and a clock the test moves |
 | `internal/slack` | Block Kit rendering against golden files, the runner, the poster, profile reads |
-| `internal/serverhttp` | the sign-in and the account, camera and grant routes, against a fake server in the shape of 0.1.0-beta.2, which beta.3 kept. It checks that no admin account and not the bot's own is changed |
+| `internal/serverhttp` | the sign-in and the account, camera, grant and transfer routes, against a fake server in the shape of 0.1.0-beta.2, which beta.3 kept. It checks that no admin account and not the bot's own is changed |
 | `internal/verify` | the denhac page parser and the profile reading, against made-up pages in `testdata/denhac/` |
 | `internal/connect`, `internal/app` | the wire calls, and a whole module lifecycle over a pipe |
 | `internal/settings`, `manifest_test.go` | each setting, and that `module.yaml`, `settings.Sent` and `openapi.json` agree |
@@ -80,8 +80,16 @@ line says what to do, then what must happen.
 - [ ] Start a real print. #bots gets the start with a camera still, and its end with a
       still in the same thread.
 - [ ] Start a print from the web app as a linked member or admin. The start post says
-      "Started by" and mentions them, and still does after the print ends. Started at
-      the printer's screen, it names nobody.
+      "Started by" and mentions them, and still does after the print ends.
+- [ ] Send a file from the web app with Print, back out at the printer (its filament
+      question will do), then start the file from the printer's screen. The second start
+      post says "Uploaded by" and mentions them. A file from a USB stick names nobody.
+- [ ] The same with a file sent from PrusaSlicer.
+- [ ] Print one file, then another. Each start post names its own file. A second print
+      of the same file in a row is posted about 8 seconds after it starts.
+- [ ] Press Print in the web app on a file somebody else sent, back out, and start it
+      from the screen. The post says "Print requested by" and mentions the one who
+      pressed Print.
 - [ ] Restart the server mid-print. Nothing is posted twice, and the end still lands in
       the thread.
 - [ ] A printer that waits for a person (`awaiting_operator`) posts once. A printer

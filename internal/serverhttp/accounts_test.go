@@ -116,16 +116,22 @@ func (f *accountServer) start(t *testing.T) *Accounts {
 		_, _ = w.Write([]byte(`[{"id":"backup-20261126T170000Z","created_at":"2026-11-26T17:00:00Z","files":[{"size":7}]}]`))
 	})
 	// The command records, as beta.2 answers an admin: c1 sent by a person,
-	// c2 by an app token, c3 by nobody the record names.
+	// c2 by an app token, c3 by nobody the record names. c6 to c9 are starts
+	// that ended otherwise.
 	mux.HandleFunc("GET /api/v1/commands/{id}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("id") {
 		case "c1":
 			_, _ = w.Write([]byte(`{"command_id":"c1","verb":"core.command.start_print","status":"succeeded",` +
-				`"auth_type":"user","auth_id":"m1"}`))
+				`"requested_at":"2026-12-24T19:00:00Z","auth_type":"user","auth_id":"m1"}`))
 		case "c2":
 			_, _ = w.Write([]byte(`{"command_id":"c2","verb":"core.command.start_print","auth_type":"token","auth_id":"t9"}`))
 		case "c3":
 			_, _ = w.Write([]byte(`{"command_id":"c3","verb":"core.command.start_print"}`))
+		case "c6", "c7", "c8", "c9":
+			_, _ = w.Write([]byte(`{"command_id":"x","auth_type":"user","auth_id":"m1",` + map[string]string{
+				"c6": `"status":"refused"}`, "c7": `"status":"failed"}`, "c8": `"status":"unauthorized"}`,
+				"c9": `"status":"failed","outcome_unknown":true}`,
+			}[r.PathValue("id")]))
 		case "c5":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"code":"core.internal/BROKEN"}`))
@@ -315,19 +321,26 @@ func TestBackups(t *testing.T) {
 	}
 }
 
-func TestSender(t *testing.T) {
+func TestInstruction(t *testing.T) {
 	f := newAccountServer()
 	f.start(t)
 	c := NewCommands(f.session)
 	ctx := context.Background()
 
-	for id, want := range map[string]string{"c1": "m1", "c2": "", "c3": "", "c4": ""} {
-		if got, err := c.Sender(ctx, id); err != nil || got != want {
-			t.Errorf("Sender(%s) = %q, %v; want %q", id, got, err, want)
+	requested := time.Date(2026, 12, 24, 19, 0, 0, 0, time.UTC)
+
+	for id, want := range map[string]domain.Instruction{
+		"c1": {Account: "m1", Requested: requested},
+		"c2": {}, "c3": {}, "c4": {},
+		"c6": {Account: "m1", Refused: true}, "c7": {Account: "m1", Refused: true}, "c8": {Account: "m1", Refused: true},
+		"c9": {Account: "m1"}, // the printer may have started it
+	} {
+		if got, err := c.Instruction(ctx, id); err != nil || got != want {
+			t.Errorf("Instruction(%s) = %+v, %v; want %+v", id, got, err, want)
 		}
 	}
 
-	if _, err := c.Sender(ctx, "c5"); err == nil || !strings.Contains(err.Error(), "BROKEN") {
+	if _, err := c.Instruction(ctx, "c5"); err == nil || !strings.Contains(err.Error(), "BROKEN") {
 		t.Errorf("a server failure: %v", err)
 	}
 }

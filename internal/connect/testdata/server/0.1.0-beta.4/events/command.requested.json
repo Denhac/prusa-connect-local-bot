@@ -1,0 +1,20 @@
+{
+ "specversion": "1.0",
+ "id": "01EXAMPLE0003",
+ "source": "urn:prusa:site:local/device/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+ "type": "com.prusa.connect.device.command.requested",
+ "time": "2026-12-24T19:00:03Z",
+ "subject": "device:0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+ "sequence": "00000000000000000003",
+ "epoch": "01EXAMPLEEPOCH",
+ "hops": 0,
+ "evclass": "command",
+ "causationid": "01EXAMPLECOMMAND0000000001",
+ "data": {
+  "command_id": "01EXAMPLECOMMAND0000000001",
+  "verb": "core.command.start_print",
+  "args": {
+   "path": "usb/bracket.bgcode"
+  }
+ }
+}

@@ -42,20 +42,23 @@ them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 | Device state paths | `/state` (the machine's word: `IDLE`, `PRINTING`, `ATTENTION`, …), `/tools/0/nozzle_temp`, `/tools/0/nozzle_target_temp`, `/temperature/bed`, `/temperature/bed_target`. Also `Issues` and `Dialog` on the device |
 | `device.jobs` | the print on the bed and the one before it. `display_name`, else the base of `path`, is the file shown. `time_remaining` is seconds |
 | `device.job_history` | per printer (`id` set), `from` a moment, newest first. A job carries no device id, so it is asked per printer |
-| `bus.subscribe` | as the module itself, the 8 types in `connect.Types()`, a 1 s window. The cursor is kept in memory: the server's replay is 32 events or 32 KiB per origin and lost when the server restarts, after which a window carries `resync: true` |
+| `bus.subscribe` | as the module itself, the 11 types in `connect.Types()`, a 1 s window. The cursor is kept in memory: the server's replay is 32 events or 32 KiB per origin and lost when the server restarts, after which a window carries `resync: true` |
 
 ### Events (`internal/connect/events.go`, test data in `testdata/server/0.1.0-beta.2/events/`)
 
 | type | read |
 |---|---|
 | every device event | the printer is the envelope's `subject`, `device:<id>` (`event.ParseOrigin`). The payloads also carry `device_id`, except the job events |
-| `device.job.started` | `event.JobStarted`: `job_id`, `display_name`, `path`, `command_id`, `started`. `command_id` is the instruction that started the print, absent for one started at the printer's screen |
+| `device.job.started` | `event.JobStarted`: `job_id`, `display_name`, `path`, `command_id`, `started`. `command_id` is the instruction that started the print, absent for one started at the printer's screen. The file can still be that of the print before (design.md, "Which file a print is of") |
 | `device.job.settled` | `event.JobSettled`: as above, plus `ended`, `outcome` (finished, failed, cancelled, unknown), `time_printing_s` and `filament_used_mm` with their `_known` flags |
 | `device.issues.changed` | `issues` (`reason`, `severity`, `detail`) and `dialog` (`title`, `text`, `buttons`), the whole list each time |
 | `device.state.changed` | `event.StateChanged`: `to` |
 | `device.presence.changed` | `connected` |
 | `device.arrived`, `device.departed` | the type alone |
 | `device.record.changed` | `name` |
+| `device.transfer.started` (0.17.0, test data in `testdata/server/0.1.0-beta.4/events/`) | `event.TransferStarted`: `transfer_id` and `destination`, the path on the printer, such as `usb/parts/bracket.bgcode`. It names no person. With `keep_both` it is already the free name the file lands under |
+| `device.transfer.settled` (0.17.0) | `event.TransferSettled`: `transfer_id` and `state`. Only `done` means the file arrived |
+| `device.command.requested` (0.17.0) | `event.CommandRequested`, for `verb` `core.command.start_print` alone: `command_id` and `args.path`. It needs only `observe`, and names no person. It is published before the printer answers, and not for a caller who may not operate the printer. `args` is left out when the payload would pass 4 KiB |
 | Issue reasons | `awaiting_operator` (error) means a person is needed. `departed` and `disconnected` are warnings for a printer that is simply off, so they post nothing |
 
 ### The manifest (`module.yaml`)
@@ -82,7 +85,8 @@ them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 | `PUT /api/v1/auth/accounts/{id}/role` | `{role}`: `operator` or `viewer`, and `admin` only from `MakeAdmin` on an account that is an operator now (0.5.0). 204. It takes a sign-in and `configure_resource` on `auth`, and refuses taking admin from the last admin |
 | `DELETE /api/v1/auth/accounts/{id}` | 204; 404 is taken as already gone. Only the sweep deletes, after `delete_after` lapsed |
 | `GET /api/v1/grants/subject/user:{id}/direct` | `{subject, items[]}`, each item `{object, relation, subject}`: the grants written on single printers for one account, on the printers the caller administers. An org role is not among them. The sweep only logs them |
-| `GET /api/v1/commands/{id}` | the record of one instruction: `verb`, `status`, and for a caller holding `view_audit` on the printer (an admin) `auth_type` and `auth_id`. A person is `auth_type` `user` with `auth_id` the account's `id` (its subject is `user:<id>`). 404 for an unknown id, 501 with no history provider. The start post's byline reads it seconds after the print starts. The record lives in the server's history provider, so a provider whose database is in the service's private `/tmp` loses every record at a server restart; the byline is then missing only for a print started just before one |
+| `GET /api/v1/commands/{id}` | the record of one instruction: `verb`, `requested_at`, `status` (`refused`, `unauthorized` and `failed` without `outcome_unknown` did nothing), and for a caller holding `view_audit` on the printer (an admin) `auth_type` and `auth_id`. A person is `auth_type` `user` with `auth_id` the account's `id` (its subject is `user:<id>`). 404 for an unknown id, 501 with no history provider. The start post's byline reads it seconds after the print starts. The record lives in the server's history provider, so a provider whose database is in the service's private `/tmp` loses every record at a server restart; the byline is then missing only for a print started just before one |
+| `GET /api/v1/transfers` (0.17.0) | `items[]` with `transfer_id`, `device_id`, `path` and, for a caller holding `view_audit` on the printer (an admin), `started_by`, such as `user:<id>`. Both PrusaSlicer connectors send as the person whose key it is. **Only transfers that have not ended**, and the server keeps who began one nowhere else |
 | `/settings/account` (web app) | the page where a person changes their own password, with the current one. The password window links to it under `public_url` |
 | `POST /api/v1/server/backups`, `GET /api/v1/server/backups` | the server's own backups, for `/prusaconnect backup`. 201 is the manifest: `id`, `created_at`, `files[]` with `size`. 404 while `core.upgrade.enabled` is off. An id is the time and the version that made it, such as `20261213T203500Z-0.1.0-beta.3`. Beta.2 named it as if it led somewhere, `…-0.1.0-beta.2-to-unknown`, and such ids stay in the list after an upgrade |
 | `prusa-connect backup create -config <file> -json` (CLI) | the same backup, run as the server's user in its working directory by `deploy.sh backup`. Backups live in `<overlay dir>/upgrade/backups/<id>/`: `manifest.json`, `sqlite/*.db`, and `files/<source>/…`, such as `files/module-data/slack-bot/state.json`. The last 5 are kept (`core.upgrade.backup_retention`) |

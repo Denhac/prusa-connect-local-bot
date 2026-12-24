@@ -58,8 +58,10 @@ type Dialog struct {
 // Job is one print.
 type Job struct {
 	ID string
-	// File is the name the printer shows for the file.
-	File string
+	// File is the name the printer shows for the file, and Folder the one it
+	// lies in on the printer, empty when nobody said.
+	File   string
+	Folder string
 	// Progress is the last percentage reported.
 	Progress      float64
 	TimeRemaining time.Duration
@@ -79,9 +81,30 @@ type Job struct {
 	// a print started at the printer's own screen. Only the start event
 	// carries it.
 	CommandID string
-	// By is who started the print, when the bot found out.
-	By *Person
+	// By is the person to name for the print, when the bot found one, and
+	// Credit what they did.
+	By     *Person
+	Credit Credit
 }
+
+// Place is where the print's file lies.
+func (j Job) Place() Place { return Place{Folder: j.Folder, Name: j.File} }
+
+// Credit is what the person a print names did.
+type Credit string
+
+// The credits.
+const (
+	// CreditStarted is who started the print through the server. It is empty,
+	// so a print in a state file from before 0.17.0 reads as one.
+	CreditStarted Credit = ""
+	// CreditRequested is who last told the server to print the file, for a
+	// print then started at the printer's screen.
+	CreditRequested Credit = "requested"
+	// CreditUploaded is who sent the file to the printer, for a print started
+	// at the printer's screen by a person nobody can name.
+	CreditUploaded Credit = "uploaded"
+)
 
 // The outcomes the server gives an ended print.
 const (
@@ -103,12 +126,22 @@ type Fleet interface {
 	History(ctx context.Context, device string, since time.Time, limit int) ([]Job, error)
 }
 
-// Senders reads who sent a printer an instruction through the server.
+// Senders reads the server's record of an instruction it sent a printer.
 // internal/serverhttp implements it.
 type Senders interface {
-	// Sender is the id of the account that authorized an instruction, or ""
-	// when no account did, such as a module or an app token.
-	Sender(ctx context.Context, commandID string) (string, error)
+	// Instruction is the zero value when the server has no such record.
+	Instruction(ctx context.Context, commandID string) (Instruction, error)
+}
+
+// Instruction is the server's record of one instruction to a printer.
+type Instruction struct {
+	// Account is the id of the account that authorized it, or "" when no
+	// account did, such as a module or an app token.
+	Account string
+	// Requested is when, or zero when the record does not say.
+	Requested time.Time
+	// Refused is that the server or the printer said no, so it did nothing.
+	Refused bool
 }
 
 // Stills fetches pictures from the printers' cameras. internal/camera

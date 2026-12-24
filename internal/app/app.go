@@ -44,7 +44,7 @@ import (
 // version is the manifest's version: manifest_test.go holds them together.
 const (
 	Name    = "slack-bot"
-	Version = extension.Version("0.16.2")
+	Version = extension.Version("0.17.0")
 )
 
 // Namespace is where the server mounts the module's routes: the module path
@@ -286,12 +286,13 @@ func (m *module) configure(ctx context.Context, sent settings.Sent, grants wirer
 
 	m.notify, m.notifyOff = m.newNotify(values, state, saved, stateFail, poster, stills)
 	if m.notify != nil && !values.AdminPassword.Empty() {
-		// Who started a print is audit, which the server tells the bot's
-		// admin account and not the module itself.
-		m.notify.starters = domain.Starters{
-			Senders: serverhttp.NewCommands(session), Members: accounts,
-			Accounts: serverhttp.NewAccounts(session, values.AdminUsername),
-		}
+		// Who started a print or sent a file is audit, which the server tells
+		// the bot's admin account and not the module itself.
+		m.notify.trail = domain.NewTrail(domain.TrailConfig{
+			Senders: serverhttp.NewCommands(session), Transfers: serverhttp.NewTransfers(session),
+			People: domain.People{Members: accounts, Accounts: serverhttp.NewAccounts(session, values.AdminUsername)},
+			Now:    m.now, Log: m.log,
+		})
 	}
 	m.accounts = accounts
 

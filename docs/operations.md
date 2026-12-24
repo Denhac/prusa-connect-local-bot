@@ -412,6 +412,8 @@ Both settings take effect when saved; the module restarts on its own. Run
 - **Going back to a release before 0.14.0 forgets which members hold the
   authorizations in `printer_authorizations`.** 0.14.0 or later learns them again at
   each member's next check, so the daily sweep restores them within a day.
+- **Going back to a release before 0.17.0 during a print** can turn its "Uploaded by" or
+  "Print requested by" into "Started by" when it ends.
 - **Unlock every printer before going back to a release before 0.13.0.** An older
   release keeps the locks in the state file but does not read them, so it cannot lift
   their blocks. Otherwise lift them by hand on each printer's Printer tab.
@@ -431,6 +433,8 @@ Both settings take effect when saved; the module restarts on its own. Run
 | `signup` says the bot "cannot check your membership" | denhac.org or Slack did not answer, or the member page's layout changed | try later. If it lasts, see whether the page changed (`internal/verify`) |
 | `bot`: the sweep says "no member checked qualifies…" | the breaker held a full sweep | look at a member page by hand. If the authorization was renamed, set `verify.authorization` |
 | `bot`: the sweep says "no member who held … has it on their page now" | the breaker kept a full sweep from taking an authorization from everyone at once | look at a member page by hand. If denhac renamed the authorization, change it in `printer_authorizations` |
+| A print started at the printer's screen names nobody in #bots | the file came from a USB stick or straight to the printer's PrusaLink, it was sent over 24 hours ago, or the module or the server restarted since | nothing. If the log says "could not tell who sent a file" at the time it was sent, the reason is on that line |
+| The log says "the instruction the server names did not start this print" | a print told to start through the server never began, and its instruction turned up on a later one | nothing: the bot leaves out "Started by" for it |
 | A member says a printer is gone from their list | the printer is locked, or a rule says it needs an authorization they do not hold | `status` in #bots says which. A member just given the authorization runs `/prusaconnect refresh` |
 | A member who holds the authorization is still blocked | their page has not been read since denhac gave it, or an admin let them through by hand during a lock that is still on | they run `refresh`; `lookup` shows whether the bot records the authorization |
 | `bot`: a printer authorization says "applied once the sweep has read every member's page" for longer than a few minutes | the sweep is waiting on denhac, or its account list could not be read | wait for the next look; the log's `sweep` lines say why |

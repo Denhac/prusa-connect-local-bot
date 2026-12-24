@@ -43,7 +43,7 @@ func byline(m domain.Message) string {
 		return ""
 	}
 
-	return " [" + m.Byline.Text + " " + m.Byline.Who.Chat + "]"
+	return " [" + m.Byline.Text + " " + m.Byline.Who.Name + "]"
 }
 
 func (c *chatLog) Reply(_ context.Context, channel, thread string, m domain.Message) (string, error) {
@@ -226,45 +226,304 @@ func TestTheLoopSparesTheCard(t *testing.T) {
 	}
 }
 
-// starterOf names the person who sent c1, and fails for anything else.
-type starterOf struct{}
+// server is the parts of the server that say who did what: c1 was sent by
+// account m1, any other instruction is a failure, and running is the files on
+// their way. It is also a fleet of one printer, whose print on the bed and the
+// one before it a test sets.
+type server struct {
+	printing
+	mu      sync.Mutex
+	running []domain.Transfer
+	// beds is what each read of the prints answers, the last one from then on.
+	beds  []bed
+	reads int
+}
 
-func (starterOf) StartedBy(_ context.Context, command string) (*domain.Person, error) {
+type bed struct{ current, last *domain.Job }
+
+func (s *server) Instruction(_ context.Context, command string) (domain.Instruction, error) {
 	if command == "c1" {
-		return &domain.Person{Chat: "U1", Name: "example"}, nil
+		return domain.Instruction{Account: "m1", Requested: at}, nil
 	}
 
-	return nil, errors.New("the server answered 500")
+	return domain.Instruction{}, errors.New("the server answered 500")
+}
+
+func (s *server) List(context.Context) ([]domain.Account, error) {
+	return []domain.Account{{ID: "m1", Username: "example"}, {ID: "m2", Username: "other"}}, nil
+}
+
+func (s *server) Running(context.Context) ([]domain.Transfer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.running, nil
+}
+
+func (s *server) Jobs(context.Context, string) (*domain.Job, *domain.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.beds) == 0 {
+		return nil, nil, nil
+	}
+
+	b := s.beds[min(s.reads, len(s.beds)-1)]
+	s.reads++
+
+	return b.current, b.last, nil
+}
+
+func (s *server) set(running ...domain.Transfer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.running = running
+}
+
+func (s *server) bed(beds ...bed) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.beds, s.reads = beds, 0
+}
+
+// follows is a loop over the server, that waits little for a file's name.
+func (s *server) follows(t *testing.T, dir string, chat domain.Chat) *notifyLoop {
+	t.Helper()
+
+	l := loopOver(t, dir, s, chat)
+	l.settleFor, l.settleEvery = 40*time.Millisecond, 10*time.Millisecond
+	l.trail = domain.NewTrail(domain.TrailConfig{
+		Senders: s, Transfers: s, People: domain.People{Accounts: s},
+		Now: func() time.Time { return at }, Log: slog.New(slog.DiscardHandler),
+	})
+
+	return l
+}
+
+func jobOf(id, file, command string) domain.Job {
+	return domain.Job{ID: id, File: file, Folder: "usb", Started: at, CommandID: command}
+}
+
+func ended(j domain.Job, outcome string) domain.Job {
+	j.Outcome, j.Ended, j.CommandID = outcome, at.Add(time.Hour), ""
+
+	return j
+}
+
+func event(kind domain.EventKind, j domain.Job) domain.Event {
+	return domain.Event{Kind: kind, Device: "a", Job: j, At: at}
+}
+
+// upload is a file an account sends, whole. The loop does nothing meanwhile,
+// as when it waits for Slack, and by the time it looks the transfer has ended.
+func upload(ctx context.Context, l *notifyLoop, s *server, id, file, account string) {
+	tr := domain.Transfer{ID: id, Device: "a", Place: domain.PlaceOf("usb/" + file), By: account}
+	s.set(tr)
+	l.receive(ctx, []domain.Event{{Kind: domain.EventTransferBegan, Device: "a", Transfer: tr, At: at}}, false)
+	l.asking.Wait()
+	s.set()
+	l.receive(ctx, []domain.Event{{
+		Kind: domain.EventTransferSettled, Device: "a", Transfer: domain.Transfer{ID: id, Device: "a", Landed: true}, At: at,
+	}}, false)
+}
+
+// drain applies every batch that waits.
+func drain(ctx context.Context, l *notifyLoop) {
+	for len(l.in) > 0 {
+		l.apply(ctx, <-l.in)
+	}
+}
+
+func mustContain(t *testing.T, got string, wants ...string) {
+	t.Helper()
+
+	for _, want := range wants {
+		if !strings.Contains(got+"\n", want+"\n") {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
 }
 
 // TestTheLoopNamesWhoStartedAPrint asks who sent the instruction a start
 // carries, and posts the start without a name when nobody can say.
 func TestTheLoopNamesWhoStartedAPrint(t *testing.T) {
 	chat := &chatLog{}
-	l := loopOver(t, t.TempDir(), printing{}, chat)
-	l.starters = starterOf{}
+	l := (&server{}).follows(t, t.TempDir(), chat)
 	ctx := context.Background()
 
 	l.rebuild(ctx)
 
-	first := domain.Job{ID: "j1", File: "bracket.bgcode", Started: at, CommandID: "c1"}
-	ended := first
-	ended.Outcome, ended.Ended, ended.CommandID = domain.OutcomeFinished, at.Add(time.Hour), ""
+	first := jobOf("j1", "bracket.bgcode", "c1")
 
-	l.apply(ctx, []domain.Event{{Kind: domain.EventJobStarted, Device: "a", Job: first, At: at}})
-	l.apply(ctx, []domain.Event{{Kind: domain.EventJobSettled, Device: "a", Job: ended, At: at.Add(time.Hour)}})
-	l.apply(ctx, []domain.Event{
-		{Kind: domain.EventJobStarted, Device: "a", Job: domain.Job{ID: "j2", File: "hook.bgcode", Started: at, CommandID: "c2"}, At: at},
-		{Kind: domain.EventJobStarted, Device: "a", Job: domain.Job{ID: "j3", File: "clip.bgcode", Started: at}, At: at},
-	})
+	l.receive(ctx, []domain.Event{event(domain.EventJobStarted, first)}, false)
+	l.receive(ctx, []domain.Event{event(domain.EventJobSettled, ended(first, domain.OutcomeFinished))}, false)
+	l.receive(ctx, []domain.Event{
+		event(domain.EventJobStarted, jobOf("j2", "hook.bgcode", "c2")),
+		event(domain.EventJobStarted, jobOf("j3", "clip.bgcode", "")),
+	}, false)
+	drain(ctx, l)
 
-	want := "post C0BOTS: ▶ MK4S-1 started bracket.bgcode [Started by U1]\n" +
+	want := "post C0BOTS: ▶ MK4S-1 started bracket.bgcode [Started by example]\n" +
 		"reply C0BOTS/ts1: ✅ Finished in 1 h 00 min\n" +
 		"upload C0BOTS/ts1\n" +
-		"update C0BOTS/ts1: ✅ MK4S-1 finished bracket.bgcode [Started by U1]\n" +
+		"update C0BOTS/ts1: ✅ MK4S-1 finished bracket.bgcode [Started by example]\n" +
 		"post C0BOTS: ▶ MK4S-1 started hook.bgcode\n" +
 		"post C0BOTS: ▶ MK4S-1 started clip.bgcode"
 	if got := chat.String(); got != want {
 		t.Errorf("posted\n%s\nwant\n%s", got, want)
 	}
+}
+
+// TestTheLoopNamesWhoSentAFile is a print backed out of at the printer and
+// started again from its screen: the second start names who sent the file, and
+// keeps saying so once it has ended.
+func TestTheLoopNamesWhoSentAFile(t *testing.T) {
+	dir := t.TempDir()
+	chat := &chatLog{}
+	srv := &server{}
+	l := srv.follows(t, dir, chat)
+	ctx := context.Background()
+
+	l.rebuild(ctx)
+	upload(ctx, l, srv, "t1", "bracket.bgcode", "m1")
+
+	remote, screen := jobOf("j1", "bracket.bgcode", "c1"), jobOf("j2", "bracket.bgcode", "")
+	srv.bed(bed{current: &remote})
+	l.receive(ctx, []domain.Event{event(domain.EventPrintAsked, remote), event(domain.EventJobStarted, remote)}, false)
+	drain(ctx, l)
+
+	srv.bed(bed{current: &screen, last: &remote})
+	l.receive(ctx, []domain.Event{
+		event(domain.EventJobSettled, ended(remote, domain.OutcomeCancelled)), event(domain.EventJobStarted, screen),
+	}, false)
+	drain(ctx, l)
+
+	// The outcome comes after a restart, so the credit is read back from the
+	// state file.
+	l.flush()
+
+	l2 := loopOver(t, dir, printing{}, chat)
+	l2.rebuild(ctx)
+	l2.apply(ctx, []domain.Event{event(domain.EventJobSettled, ended(screen, domain.OutcomeFinished))})
+
+	mustContain(t, chat.String(),
+		"post C0BOTS: ▶ MK4S-1 started bracket.bgcode [Started by example]",
+		"update C0BOTS/ts1: ⏹ MK4S-1 cancelled bracket.bgcode [Started by example]",
+		"post C0BOTS: ▶ MK4S-1 started bracket.bgcode [Uploaded by example]",
+		"update C0BOTS/ts5: ✅ MK4S-1 finished bracket.bgcode [Uploaded by example]",
+	)
+}
+
+// TestTheLoopWaitsForTheFile is a print the server first has under the file of
+// the one before it. Its post has its own file, and names who that belongs to.
+func TestTheLoopWaitsForTheFile(t *testing.T) {
+	ctx := context.Background()
+	before := ended(jobOf("j1", "old.bgcode", ""), domain.OutcomeFinished)
+	early, right := jobOf("j2", "old.bgcode", ""), jobOf("j2", "new.bgcode", "")
+
+	for name, tc := range map[string]struct {
+		command string
+		beds    []bed
+		want    string
+	}{
+		"started through the server": {
+			"c1", []bed{{&early, &before}, {&early, &before}, {&right, &before}},
+			"started new.bgcode [Started by example]",
+		},
+		"started at the screen": {
+			"", []bed{{&early, &before}, {&right, &before}},
+			"started new.bgcode",
+		},
+		"a reprint": {
+			"", []bed{{&early, &before}},
+			"started old.bgcode [Uploaded by other]",
+		},
+		"ended by the time it is read": {
+			"", []bed{{nil, &right}},
+			"started new.bgcode",
+		},
+		"gone by the time it is read": {
+			"", []bed{{&before, nil}},
+			"started old.bgcode",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chat := &chatLog{}
+			srv := &server{}
+			l := srv.follows(t, t.TempDir(), chat)
+			l.rebuild(ctx)
+			upload(ctx, l, srv, "t1", "old.bgcode", "m2")
+
+			srv.bed(tc.beds...)
+
+			if tc.command != "" {
+				l.receive(ctx, []domain.Event{event(domain.EventPrintAsked, jobOf("", "new.bgcode", tc.command))}, false)
+			}
+
+			l.receive(ctx, []domain.Event{event(domain.EventJobStarted, jobOf("j2", "old.bgcode", tc.command))}, false)
+			drain(ctx, l)
+			mustContain(t, chat.String(), "post C0BOTS: ▶ MK4S-1 "+tc.want)
+		})
+	}
+}
+
+// TestTheLoopNamesWhoItWasThen is a loop that comes to a print late, after the
+// file has been replaced: the post names who sent the one that printed.
+func TestTheLoopNamesWhoItWasThen(t *testing.T) {
+	chat := &chatLog{}
+	srv := &server{}
+	l := srv.follows(t, t.TempDir(), chat)
+	ctx := context.Background()
+
+	l.rebuild(ctx)
+	upload(ctx, l, srv, "t1", "x.bgcode", "m1")
+
+	screen := jobOf("j1", "x.bgcode", "")
+	srv.bed(bed{current: &screen})
+	l.receive(ctx, []domain.Event{event(domain.EventJobStarted, screen)}, false)
+	upload(ctx, l, srv, "t2", "x.bgcode", "m2")
+	drain(ctx, l)
+
+	mustContain(t, chat.String(), "post C0BOTS: ▶ MK4S-1 started x.bgcode [Uploaded by example]")
+}
+
+// TestAGapForgetsWhoSentWhat is events the server says were missed: the trail
+// is dropped, and what is on its way now is read again at once.
+func TestAGapForgetsWhoSentWhat(t *testing.T) {
+	chat := &chatLog{}
+	srv := &server{}
+	l := srv.follows(t, t.TempDir(), chat)
+	ctx := context.Background()
+
+	l.rebuild(ctx)
+
+	// The first batch is a gap too: this file was on its way before it.
+	srv.set(domain.Transfer{ID: "t0", Device: "a", Place: domain.PlaceOf("usb/early.bgcode"), By: "m1"})
+	l.receive(ctx, []domain.Event{{Kind: domain.EventRecordChanged, Device: "b", At: at}}, false)
+	l.asking.Wait()
+
+	early := jobOf("j0", "early.bgcode", "")
+	srv.bed(bed{current: &early})
+	l.receive(ctx, []domain.Event{event(domain.EventJobStarted, early)}, false)
+	drain(ctx, l)
+	upload(ctx, l, srv, "t1", "old.bgcode", "m1")
+
+	srv.set(domain.Transfer{ID: "t2", Device: "a", Place: domain.PlaceOf("usb/new.bgcode"), By: "m2"})
+	l.receive(ctx, nil, true)
+	l.asking.Wait()
+
+	for _, file := range []string{"old.bgcode", "new.bgcode"} {
+		j := jobOf("j-"+file, file, "")
+		srv.bed(bed{current: &j})
+		l.receive(ctx, []domain.Event{event(domain.EventJobStarted, j)}, false)
+		drain(ctx, l)
+	}
+
+	mustContain(t, chat.String(),
+		"post C0BOTS: ▶ MK4S-1 started early.bgcode [Uploaded by example]",
+		"post C0BOTS: ▶ MK4S-1 started old.bgcode",
+		"post C0BOTS: ▶ MK4S-1 started new.bgcode [Uploaded by other]",
+	)
 }

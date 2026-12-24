@@ -29,15 +29,15 @@ const (
 	inQueue      = 64
 	stillTimeout = 20 * time.Second
 	sendAttempts = 3
-	// whoTimeout bounds finding out who started a print, so a slow server
-	// or a busy account service never holds back a start post.
+	// whoTimeout bounds finding out who started a print, or sent a file, so a
+	// slow server or a busy account service never holds back a start post.
 	whoTimeout = 5 * time.Second
+	// settleFor is how long a print that starts under the name of the one
+	// before it is watched for another name, and settleEvery how often it is
+	// looked at. See settleFile.
+	settleFor   = 8 * time.Second
+	settleEvery = time.Second
 )
-
-// starters names who started a print. domain.Starters implements it.
-type starters interface {
-	StartedBy(ctx context.Context, commandID string) (*domain.Person, error)
-}
 
 // notifyLoop owns the reducer and the state file, and posts what the reducer
 // decides. One goroutine runs it (docs/design.md, "Status to #bots").
@@ -53,8 +53,15 @@ type notifyLoop struct {
 	channel string
 	version string
 	now     func() time.Time
-	// starters names who started a print; nil leaves prints unnamed.
-	starters starters
+	// trail names who started a print or sent its file; nil leaves prints
+	// unnamed. asking is its questions to the server still open.
+	trail  *domain.Trail
+	asking sync.WaitGroup
+	// following is that the trail has seen a first batch. Only the event
+	// reader uses it.
+	following bool
+	// settleFor and settleEvery are the constants, shorter in a test.
+	settleFor, settleEvery time.Duration
 
 	in     chan []domain.Event
 	resync atomic.Bool
@@ -77,7 +84,8 @@ func newNotifyLoop(
 		reducer: domain.NewNotifier(cfg, st.Notify),
 		fleet:   fleet, events: events, chat: chat, stills: stills,
 		channel: channel, version: version, now: now,
-		in: make(chan []domain.Event, inQueue),
+		in:        make(chan []domain.Event, inQueue),
+		settleFor: settleFor, settleEvery: settleEvery,
 	}
 }
 
@@ -123,6 +131,7 @@ func (l *notifyLoop) run(ctx context.Context) {
 		case <-ctx.Done():
 			<-reading
 			l.flush()
+			l.asking.Wait()
 
 			return
 		case batch := <-l.in:
@@ -148,7 +157,9 @@ func (l *notifyLoop) run(ctx context.Context) {
 }
 
 // receive is called by the event reader. It never blocks the reader.
-func (l *notifyLoop) receive(_ context.Context, batch []domain.Event, resync bool) {
+func (l *notifyLoop) receive(ctx context.Context, batch []domain.Event, resync bool) {
+	l.follow(ctx, batch, resync)
+
 	if resync {
 		l.log.Info("the server says continuity is gone; reading the fleet again")
 		l.resync.Store(true)
@@ -166,12 +177,55 @@ func (l *notifyLoop) receive(_ context.Context, batch []domain.Event, resync boo
 	}
 }
 
+// follow keeps the trail of who sent which file. It works here and not in the
+// loop, because the server names who began a transfer only while it runs, and
+// the loop may be waiting for Slack.
+func (l *notifyLoop) follow(ctx context.Context, batch []domain.Event, resync bool) {
+	if l.trail == nil {
+		return
+	}
+
+	// The first batch is taken as a gap too: nobody can tell what happened
+	// between the module's start and the subscription.
+	if resync || !l.following {
+		l.following = true
+		l.trail.Forget()
+		l.askWhoSent(ctx, "")
+	}
+
+	for i, ev := range batch {
+		if l.trail.Note(ev) {
+			l.askWhoSent(ctx, ev.Transfer.ID)
+		}
+
+		if ev.Kind == domain.EventJobStarted {
+			batch[i].Known = l.trail.Known(ev.Device)
+		}
+	}
+}
+
+// askWhoSent asks the server, on a goroutine of its own, who began a transfer,
+// or what is running when transfer is "".
+func (l *notifyLoop) askWhoSent(ctx context.Context, transfer string) {
+	l.asking.Go(func() {
+		ctx, cancel := context.WithTimeout(ctx, whoTimeout)
+		defer cancel()
+
+		if err := l.trail.ReadRunning(ctx, transfer); err != nil && ctx.Err() != context.Canceled {
+			l.log.Warn("could not tell who sent a file", "transfer", transfer, "error", err)
+		}
+	})
+}
+
 func (l *notifyLoop) apply(ctx context.Context, batch []domain.Event) {
 	now := l.now()
 
 	for _, ev := range batch {
 		if ev.Kind == domain.EventJobStarted {
-			ev.Job.By = l.startedBy(ctx, ev.Job.CommandID)
+			var sure bool
+
+			ev.Job, sure = l.settleFile(ctx, ev.Device, ev.Job)
+			ev.Job.By, ev.Job.Credit = l.who(ctx, ev.Known, ev.Job, sure)
 		}
 
 		l.execute(ctx, l.reducer.Apply(ev, now))
@@ -185,39 +239,93 @@ func (l *notifyLoop) apply(ctx context.Context, batch []domain.Event) {
 	l.save()
 }
 
-// startedBy is who sent the instruction that started a print, or nil when
-// nobody can tell within whoTimeout. The post goes out either way.
-func (l *notifyLoop) startedBy(ctx context.Context, commandID string) *domain.Person {
-	if l.starters == nil || commandID == "" {
-		return nil
+// settleFile reads what file a print that starts is of, and whether that is
+// sure. A printer names a new print before it names its file, and until it
+// does the server has the new print under the file of the one before
+// (docs/design.md, "Which file a print is of"). So a print under the same file
+// as the one before is watched for a while, and is a reprint if that stays.
+func (l *notifyLoop) settleFile(ctx context.Context, device string, job domain.Job) (domain.Job, bool) {
+	read := func() (current, last *domain.Job, err error) {
+		ctx, cancel := context.WithTimeout(ctx, whoTimeout)
+		defer cancel()
+
+		return l.fleet.Jobs(ctx, device)
+	}
+
+	for waited := time.Duration(0); ; waited += l.settleEvery {
+		current, last, err := read()
+		if err != nil {
+			l.log.Warn("could not read which file a print is of", "device", device, "error", err)
+
+			return job, false
+		}
+
+		var before *domain.Job
+
+		switch {
+		case current != nil && current.ID == job.ID:
+			job.File, job.Folder, before = current.File, current.Folder, last
+		case last != nil && last.ID == job.ID:
+			job.File, job.Folder = last.File, last.Folder // it has ended since, with the name it ended under
+		default:
+			return job, false
+		}
+
+		if job.File != "" && (before == nil || job.Place() != before.Place()) {
+			return job, true
+		}
+
+		if waited >= l.settleFor {
+			return job, job.File != ""
+		}
+
+		select {
+		case <-ctx.Done():
+			return job, false
+		case <-time.After(l.settleEvery):
+		}
+	}
+}
+
+// who is the person to name for a print that starts and what they did, or nil
+// when nobody can tell within whoTimeout. The post goes out either way. sure is
+// whether the job's file is the one that prints.
+func (l *notifyLoop) who(ctx context.Context, known *domain.Known, job domain.Job, sure bool) (*domain.Person, domain.Credit) {
+	if l.trail == nil {
+		return nil, domain.CreditStarted
+	}
+
+	if !sure {
+		job.File, job.Folder = "", ""
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, whoTimeout)
 	defer cancel()
 
 	type answer struct {
-		who *domain.Person
-		err error
+		who    *domain.Person
+		credit domain.Credit
+		err    error
 	}
 
 	got := make(chan answer, 1)
 
 	go func() {
-		who, err := l.starters.StartedBy(ctx, commandID)
-		got <- answer{who, err}
+		who, credit, err := l.trail.Who(ctx, known, job)
+		got <- answer{who, credit, err}
 	}()
 
 	select {
 	case a := <-got:
 		if a.err != nil {
-			l.log.Warn("could not tell who started a print", "command", commandID, "error", a.err)
+			l.log.Warn("could not tell who started a print", "command", job.CommandID, "error", a.err)
 		}
 
-		return a.who
+		return a.who, a.credit
 	case <-ctx.Done():
-		l.log.Warn("could not tell in time who started a print", "command", commandID)
+		l.log.Warn("could not tell in time who started a print", "command", job.CommandID)
 
-		return nil
+		return nil, domain.CreditStarted
 	}
 }
 

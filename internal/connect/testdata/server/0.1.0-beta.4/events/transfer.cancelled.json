@@ -1,0 +1,21 @@
+{
+ "specversion": "1.0",
+ "id": "01EXAMPLE0004",
+ "source": "urn:prusa:site:local/device/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+ "type": "com.prusa.connect.device.transfer.settled",
+ "time": "2026-12-24T19:00:02Z",
+ "subject": "device:0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+ "sequence": "00000000000000000004",
+ "epoch": "01EXAMPLEEPOCH",
+ "hops": 0,
+ "evclass": "state",
+ "causationid": "01EXAMPLETRANSFER000000001",
+ "data": {
+  "transfer_id": "01EXAMPLETRANSFER000000001",
+  "state": "cancelled",
+  "bytes_sent": 120000,
+  "bytes_total": 894541,
+  "elapsed_ms": 1200,
+  "reason": "a caller stopped the transfer"
+ }
+}

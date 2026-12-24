@@ -247,6 +247,7 @@ Each was read in the source or checked live on 2026-11-25.
 | D17 | **Admins can make a member's own account an admin** (0.5.0), confirmed with a button like `suspend`. The bot can take admin only from accounts it made admin, and turning such an account off ends the admin | The user asked for it (2026-11-25), and chose the member's own account, undo by the bot, and a button | A second admin account per person. A confirmation signed in on the server, which a hijacked Slack session cannot give |
 | D18 | **Admins can lock a printer** (0.13.0): the bot writes the server's own block, `device:<id>#blocked@user:<id>`, for every account that could use it, and remembers which it wrote (per printer since 0.15.0, shared with D19) | The user asked for it (2026-12-17), from the admin menu, to keep printers for classes and maintenance. A block is the server's only deny on one printer, and it beats any role an org gives. The server has no lock, no group API and no device-group API | A role change for everyone (it would touch every printer). A guard that stops prints after they start (racy, and blind while the bot is down) |
 | D19 | **Printers that need another authorization** (records 0.14.0, blocking 0.15.0): the `printer_authorizations` setting names them, each member's record keeps which of those authorizations their page lists, and every other account is blocked on them with D18's blocks, kept in one record per printer that locks share | The user asked for it (2026-12-20). A grant only adds, so a block is the only way to narrow an org operator on one printer, and beta.4 has no route for groups. The user chose blocks, an Extensions-page setting, a `refresh` command, and the sweep both ways | An operator grant per member per printer, with every member an org viewer (it rewrites D9). Waiting for group routes upstream |
+| D20 | **A print started at the printer's screen names who sent the file** (0.17.0), as "Uploaded by", from a record kept 24 hours in memory | The user asked for it (2026-12-24): backing out to change the filament and starting from the screen lost the name. The server tells an admin account who began a transfer while it runs, so no new permission is needed | "Started by", which the bot cannot know. A record on disk, which the user did not need |
 
 ## Architecture
 
@@ -335,7 +336,10 @@ type PrinterLister interface {  // internal/connect's fleet, for pinning rules (
     Printers(ctx) ([]Printer, error)
 }
 type Senders interface {        // internal/serverhttp, signed in as slackbot (0.11.0)
-    Sender(ctx, commandID string) (accountID string, err error) // "" when no account sent it
+    Instruction(ctx, commandID string) (Instruction, error) // its account ("" when none sent it), when, and whether it was refused
+}
+type Transfers interface {      // internal/serverhttp, signed in as slackbot (0.17.0)
+    Running(ctx) ([]Transfer, error)                        // the files on their way, and who began each
 }
 ```
 
@@ -438,7 +442,7 @@ linked admin the server confirms (0.6.0).
 
 | signal | message | rules |
 |---|---|---|
-| a print starts | "▶ **MK4S-1** started `bracket.bgcode`, about 2 h 10 min", then "Started by @someone" | one top-level message per `job_id`. The byline is [who started it](#who-started-a-print-0110), when the bot can tell |
+| a print starts | "▶ **MK4S-1** started `bracket.bgcode`, about 2 h 10 min", then "Started by @someone" | one top-level message per `job_id`. The byline is [who started it](#who-started-a-print-0110), or [who sent the file](#who-sent-a-file-0170), when the bot can tell |
 | a print ends | "✅ finished / ❌ failed / ⏹ cancelled in 2 h 04 min, 31 g", with a still | a thread reply, and the parent is updated. If there is no parent, a new message |
 | the printer needs a person (`awaiting_operator`, or an attention state in `device.state.changed`) | "⚠ **MK4S-1** needs a person: *Filament runout*", with the dialog text | only the reasons in `notify.issue_reasons`, after 30 s; cleared in the thread |
 | the printer drops off **mid-print** | "MK4S-1 went offline during a print" / "is back" | only while a job is open, after 2 min |
@@ -454,7 +458,8 @@ person". A per-signal on/off switch is left out until someone asks for one.
 The start post ends with "Started by @someone", and keeps it when the outcome replaces
 the post.
 - `device.job.started` carries the `command_id` of the instruction that started the
-  print. A print started at the printer's own screen has none and names nobody.
+  print. A print started at the printer's own screen has none; see
+  [who sent a file](#who-sent-a-file-0170).
 - Who sent an instruction is audit (`device.command.authorized`), which takes
   `view_audit` on the printer: a device manager or an admin. The module itself holds
   only `observe`. So the bot reads the command record over HTTP as `slackbot`,
@@ -466,6 +471,72 @@ the post.
   and the log says why. A print that began while the bot was not running has no event,
   so it names nobody.
 - The mention notifies the person, which is the point: they hear their print started.
+- **The instruction must have started this print** (0.17.0). The server holds an
+  accepted start until the printer's next print (`printStarts` in
+  `srv:internal/app/devicejobevents.go`), so one that never opened a print can turn up
+  on somebody else's. The bot follows `device.command.requested`, which carries the
+  file, and does not believe an instruction that was for another file, whose file was
+  replaced since, or that is over 10 minutes older than the print. One it cannot compare
+  is believed: an 8.3 short name, or one from before the bot started.
+
+### Which file a print is of (0.17.0)
+
+A printer names a new print before it names its file. The server keeps the file of the
+print before until then (`forgetThePreviousReadings` in
+`srv:internal/connector/xbuddy/jobrefresh.go` clears the figures and not the path), and
+publishes `device.job.started` at its next flush, up to 2 s later. So the event can name
+the file that printed before, in the post and in the search for whose it is.
+
+The loop therefore reads the print again with `device.jobs` as it starts. A print under
+the same file as the one before is looked at every second for 8 seconds, and is a
+reprint if that does not change, so the post of a reprint comes 8 seconds late. When the
+file cannot be read, the post goes out and only the server's instruction can name
+anybody.
+
+### Who sent a file (0.17.0)
+
+The case: a member sends a file and prints it, the printer asks about the filament, they
+back out, change it, and start the file from the printer's screen. The firmware numbers
+the job before it asks, so the server publishes a first print with a `command_id`, ended
+as cancelled, and then a second one with none.
+
+`internal/domain/trail.go` remembers, per printer, folder and file name:
+
+| what | from | the byline |
+|---|---|---|
+| who sent the file | `device.transfer.started`, then `GET /api/v1/transfers` as `slackbot` | "Uploaded by" |
+| who last told the server to print it | `device.command.requested`, then `GET /api/v1/commands/{id}` when a print starts | "Print requested by" |
+
+- **Order:** who started the print through the server, else who asked for it, else who
+  sent it. Someone who both sent the file and asked for it is named for sending it.
+- **The wording is what the bot knows.** Nobody can tell who stood at the screen, so it
+  never says "Started by" for such a print.
+- **The sender is read at once.** The event names no person, and the server keeps who
+  began a transfer only while it runs: not in its history, and not in its log. The
+  reader asks from its own goroutine as the event arrives, because the loop may be
+  waiting for Slack. Events come within about a second. On the Pi a printer took 1.1 to
+  3.4 s only to accept a file (2026-12-24), so the answer is in time. If it is not, the
+  print names nobody and the log says so.
+- **Who began a transfer is kept by the transfer's id,** which stays true however late
+  the answer comes. Where a file is, only the events say.
+- **A request ends** when a print of the file finishes, or the file is replaced. A
+  cancelled or failed print keeps it, because that is the case this is for. One the
+  printer or the server refused counts for nothing.
+- **A print takes what was known as it started** (`Known`), not what is known when the
+  loop comes to post it.
+- **No name is better than the wrong one,** because the post mentions the person. These
+  drop a name:
+  - a new transfer to the same place, even if the bot never learns who sent it
+  - a transfer that did not land, or one that landed whose start was missed (then every
+    name on that printer)
+  - missed events: the server says so, and the first batch after a start counts as one.
+    What is on its way then is read again at once
+  - a folder with a long name, which the printer reports by its 8.3 short name
+- **Kept 24 hours, in memory only,** as the user chose (2026-12-24): long enough for a
+  file sent in the evening and started in the morning. A restart forgets it.
+- **Not covered:** a USB stick, and a file sent to the printer's own PrusaLink, which the
+  server never sees. A stick with a file of the same name in the same folder as a recent
+  upload is taken for that upload.
 
 **Until phase 2 checks membership,** `status`, `jobs` and `snap` answer only when typed in
 #bots. Only members can see that channel.

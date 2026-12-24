@@ -5,13 +5,10 @@ import (
 	"fmt"
 )
 
-// Starters names who started a print. The server records which account sent
-// each instruction, and a print started through the server carries the id of
-// the instruction that started it (docs/design.md, "Who started a print").
-type Starters struct {
-	Senders Senders
+// People names the person behind an account.
+type People struct {
 	// Members links accounts to chat users. Nil when account features are
-	// off: then a print names only the account.
+	// off: then a person is named by the account alone.
 	Members *AccountsService
 	// Accounts reads an account's username, for one the bot links to nobody.
 	Accounts interface {
@@ -19,40 +16,31 @@ type Starters struct {
 	}
 }
 
-// StartedBy is who sent the instruction: their chat user when the bot links
-// the account to one, else the account's username. nil when no account sent
-// it or the account is gone.
-func (s Starters) StartedBy(ctx context.Context, commandID string) (*Person, error) {
-	if commandID == "" || s.Senders == nil {
+// Person is who an account belongs to: their chat user when the bot links the
+// account to one, else the account's username. nil when there is no such
+// account.
+func (p People) Person(ctx context.Context, accountID string) (*Person, error) {
+	if accountID == "" {
 		return nil, nil
 	}
 
-	id, err := s.Senders.Sender(ctx, commandID)
-	if err != nil {
-		return nil, fmt.Errorf("who sent %s: %w", commandID, err)
-	}
-
-	if id == "" {
-		return nil, nil
-	}
-
-	if s.Members != nil {
-		if who, ok := s.Members.PersonOf(id); ok {
+	if p.Members != nil {
+		if who, ok := p.Members.PersonOf(accountID); ok {
 			return &who, nil
 		}
 	}
 
-	if s.Accounts == nil {
+	if p.Accounts == nil {
 		return nil, nil
 	}
 
-	accounts, err := s.Accounts.List(ctx)
+	accounts, err := p.Accounts.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the accounts: %w", err)
 	}
 
 	for _, a := range accounts {
-		if a.ID == id {
+		if a.ID == accountID {
 			return &Person{Name: a.Username}, nil
 		}
 	}

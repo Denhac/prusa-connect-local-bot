@@ -24,8 +24,18 @@ func Types() []string {
 		event.TypeDeviceArrived,
 		event.TypeDeviceDeparted,
 		event.TypeDeviceRecordChanged,
+		event.TypeDeviceTransferStarted,
+		event.TypeDeviceTransferSettled,
+		event.TypeDeviceCommandRequested,
 	}
 }
+
+// The instruction that starts a print, and its argument naming the file. The
+// SDK documents both in connectorapi and has no constant for them.
+const (
+	verbStartPrint = "core.command.start_print"
+	argPath        = "path"
+)
 
 // windowMS is the coalescing window the bot asks for.
 const windowMS = 1000
@@ -128,7 +138,10 @@ func Decode(raw json.RawMessage) (domain.Event, bool) {
 		}
 
 		ev.Kind = domain.EventJobStarted
-		ev.Job = domain.Job{ID: j.JobID, File: shown(j.DisplayName, j.Path), Started: j.Started, CommandID: j.CommandID}
+		ev.Job = domain.Job{
+			ID: j.JobID, File: shown(j.DisplayName, j.Path), Folder: domain.PlaceOf(j.Path).Folder,
+			Started: j.Started, CommandID: j.CommandID,
+		}
 	case event.TypeDeviceJobSettled:
 		var j event.JobSettled
 		if json.Unmarshal(env.Data, &j) != nil || j.JobID == "" {
@@ -137,7 +150,8 @@ func Decode(raw json.RawMessage) (domain.Event, bool) {
 
 		ev.Kind = domain.EventJobSettled
 		ev.Job = domain.Job{
-			ID: j.JobID, File: shown(j.DisplayName, j.Path), Started: j.Started, Ended: j.Ended,
+			ID: j.JobID, File: shown(j.DisplayName, j.Path), Folder: domain.PlaceOf(j.Path).Folder,
+			Started: j.Started, Ended: j.Ended,
 			Outcome: j.Outcome, Progress: j.Progress,
 			Printed: time.Duration(j.TimePrintingS) * time.Second, PrintedKnown: j.TimePrintingKnown,
 			FilamentMM: j.FilamentUsedMM, FilamentKnown: j.FilamentUsedKnown,
@@ -163,6 +177,33 @@ func Decode(raw json.RawMessage) (domain.Event, bool) {
 		ev.Kind, ev.Connected = domain.EventDeparted, false
 	case event.TypeDeviceRecordChanged:
 		ev.Kind, ev.Name = domain.EventRecordChanged, p.Name
+	case event.TypeDeviceTransferStarted:
+		var t event.TransferStarted
+		if json.Unmarshal(env.Data, &t) != nil || t.TransferID == "" || t.Destination == "" {
+			return domain.Event{}, false
+		}
+
+		ev.Kind = domain.EventTransferBegan
+		ev.Transfer = domain.Transfer{ID: t.TransferID, Device: ev.Device, Place: domain.PlaceOf(t.Destination)}
+	case event.TypeDeviceTransferSettled:
+		var t event.TransferSettled
+		if json.Unmarshal(env.Data, &t) != nil || t.TransferID == "" {
+			return domain.Event{}, false
+		}
+
+		ev.Kind = domain.EventTransferSettled
+		ev.Transfer = domain.Transfer{ID: t.TransferID, Device: ev.Device, Landed: t.State == event.TransferDone}
+	case event.TypeDeviceCommandRequested:
+		// Every instruction to a printer comes here. One whose arguments the
+		// server left out for their length names no file, and is skipped too.
+		var c event.CommandRequested
+		if json.Unmarshal(env.Data, &c) != nil || c.Verb != verbStartPrint || c.CommandID == "" || c.Args[argPath] == "" {
+			return domain.Event{}, false
+		}
+
+		ev.Kind = domain.EventPrintAsked
+		at := domain.PlaceOf(c.Args[argPath])
+		ev.Job = domain.Job{CommandID: c.CommandID, File: at.Name, Folder: at.Folder}
 	default:
 		return domain.Event{}, false
 	}

@@ -4,6 +4,31 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.17.0 - 2026-12-24
+
+- **A print started at the printer's screen says whose it is.** Backing out at the
+  printer to change the filament and starting again from its screen makes a second
+  print, which named nobody. Its post in #bots now ends with one of:
+  - "Uploaded by @someone": who sent the file to that printer, from the web app or
+    from PrusaSlicer through the server.
+  - "Print requested by @someone": who last told the server to print it, when that is
+    not the person who sent it, or nobody knows who did. It holds until a print of the
+    file finishes. A request the printer refused does not count.
+
+  Both are kept for 24 hours, in memory only, so a restart of the server or the module
+  forgets them. A file from a USB stick, or sent to the printer's own PrusaLink, names
+  nobody. Neither does a file whose sender is in doubt.
+- **"Started by" is checked.** The server can hand the instruction of a print that never
+  began to that printer's next one. The sender is no longer named when the instruction
+  was for another file, when its file was replaced since, or when it is over 10 minutes
+  older than the print. The log says so.
+- **A start post names the right file.** For up to a few seconds the server can have a
+  new print under the file of the one before. The bot now reads it again, and posts a
+  second print of the same file in a row 8 seconds later than before, once it is sure.
+- The module follows three more event types (`device.transfer.started`,
+  `device.transfer.settled`, `device.command.requested`) and reads
+  `GET /api/v1/transfers`. It asks for no new permission.
+
 ## 0.16.2 - 2026-12-24
 
 - `bot` says of a printer authorization that is "not applied yet" that the bot looks

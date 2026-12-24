@@ -10,6 +10,8 @@ import (
 
 	"github.com/prusa3d/prusa-connect/sdk/accessapi"
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
+
+	"github.com/denhac/prusa-connect-local-bot/internal/domain"
 )
 
 // pages answers device.list from a fixed number of devices, as the server
@@ -118,7 +120,7 @@ func TestJobsAndHistory(t *testing.T) {
 	fleet := NewFleet(devices)
 
 	current, last, err := fleet.Jobs(context.Background(), "a")
-	if err != nil || last != nil || current == nil || current.File != "part.bgcode" || current.TimeRemaining != 70*time.Minute {
+	if err != nil || last != nil || current == nil || current.Place() != (domain.Place{Folder: "usb", Name: "part.bgcode"}) || current.TimeRemaining != 70*time.Minute {
 		t.Errorf("jobs are %+v %+v %v", current, last, err)
 	}
 

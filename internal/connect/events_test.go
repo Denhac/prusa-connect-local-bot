@@ -15,7 +15,13 @@ const device = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 func frame(t *testing.T, name string) domain.Event {
 	t.Helper()
 
-	raw, err := os.ReadFile(filepath.Join("testdata", "server", "0.1.0-beta.2", "events", name))
+	return frameOf(t, "0.1.0-beta.2", name)
+}
+
+func frameOf(t *testing.T, server, name string) domain.Event {
+	t.Helper()
+
+	raw, err := os.ReadFile(filepath.Join("testdata", "server", server, "events", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +40,7 @@ func frame(t *testing.T, name string) domain.Event {
 
 func TestDecodeJobs(t *testing.T) {
 	started := frame(t, "job.started.json")
-	if started.Kind != domain.EventJobStarted || started.Job.ID == "" || started.Job.File != "bracket.bgcode" ||
+	if started.Kind != domain.EventJobStarted || started.Job.ID == "" || started.Job.Place() != (domain.Place{Folder: "usb", Name: "bracket.bgcode"}) ||
 		started.Job.CommandID != "01EXAMPLECOMMAND0000000001" {
 		t.Errorf("started is %+v", started)
 	}
@@ -43,7 +49,7 @@ func TestDecodeJobs(t *testing.T) {
 	j := settled.Job
 
 	switch {
-	case settled.Kind != domain.EventJobSettled, j.ID != started.Job.ID, j.Outcome != domain.OutcomeFinished:
+	case settled.Kind != domain.EventJobSettled, j.ID != started.Job.ID, j.Outcome != domain.OutcomeFinished, j.Place() != started.Job.Place():
 		t.Errorf("settled is %+v", settled)
 	case !j.PrintedKnown || j.Printed != 124*time.Minute, !j.FilamentKnown || j.FilamentMM != 10250.5:
 		t.Errorf("settled facts are %+v", j)
@@ -81,6 +87,33 @@ func TestDecodeTheRest(t *testing.T) {
 	}
 }
 
+// TestDecodeFilesAndRequests reads a file on its way to a printer, how that
+// ended, and the server being told to print it.
+func TestDecodeFilesAndRequests(t *testing.T) {
+	const transfer, command = "01EXAMPLETRANSFER000000001", "01EXAMPLECOMMAND0000000001"
+
+	began := frameOf(t, "0.1.0-beta.4", "transfer.started.json")
+	if want := (domain.Transfer{ID: transfer, Device: device, Place: domain.Place{Folder: "usb", Name: "bracket.bgcode"}}); began.Kind != domain.EventTransferBegan || began.Transfer != want {
+		t.Errorf("began is %+v", began)
+	}
+
+	settled := frameOf(t, "0.1.0-beta.4", "transfer.settled.json")
+	if want := (domain.Transfer{ID: transfer, Device: device, Landed: true}); settled.Kind != domain.EventTransferSettled || settled.Transfer != want {
+		t.Errorf("settled is %+v", settled)
+	}
+
+	cancelled := frameOf(t, "0.1.0-beta.4", "transfer.cancelled.json")
+	if want := (domain.Transfer{ID: transfer, Device: device}); cancelled.Kind != domain.EventTransferSettled || cancelled.Transfer != want {
+		t.Errorf("cancelled is %+v", cancelled)
+	}
+
+	asked := frameOf(t, "0.1.0-beta.4", "command.requested.json")
+	if asked.Kind != domain.EventPrintAsked || asked.Job.CommandID != command ||
+		asked.Job.Place() != (domain.Place{Folder: "usb", Name: "bracket.bgcode"}) {
+		t.Errorf("asked is %+v", asked)
+	}
+}
+
 func TestDecodeSkips(t *testing.T) {
 	for _, raw := range []string{
 		`not json`,
@@ -88,6 +121,9 @@ func TestDecodeSkips(t *testing.T) {
 		`{"type":"com.prusa.connect.device.job.started","subject":"sink:spools","data":{"job_id":"1"}}`,
 		`{"type":"com.prusa.connect.device.job.started","subject":"device:x","data":{}}`,
 		`{"type":"com.prusa.connect.device.presence.changed","subject":"device:x","data":{"device_id":"x"}}`,
+		`{"type":"com.prusa.connect.device.transfer.started","subject":"device:x","data":{"transfer_id":"t"}}`,
+		`{"type":"com.prusa.connect.device.command.requested","subject":"device:x","data":{"command_id":"c","verb":"core.command.delete_file","args":{"path":"usb/x.bgcode"}}}`,
+		`{"type":"com.prusa.connect.device.command.requested","subject":"device:x","data":{"command_id":"c","verb":"core.command.start_print","args_digest":"00","args_omitted":true}}`,
 	} {
 		if ev, ok := Decode([]byte(raw)); ok {
 			t.Errorf("decoded %s as %+v", raw, ev)
@@ -96,7 +132,7 @@ func TestDecodeSkips(t *testing.T) {
 }
 
 func TestTypesAreSubscribable(t *testing.T) {
-	if len(Types()) != 8 || len(Types()) > 64 {
+	if len(Types()) != 11 || len(Types()) > 64 {
 		t.Errorf("Types is %v", Types())
 	}
 }

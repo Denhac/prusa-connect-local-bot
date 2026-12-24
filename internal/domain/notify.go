@@ -74,9 +74,10 @@ type JobThread struct {
 	Started time.Time `json:"started"`
 	Posted  bool      `json:"posted"`
 	Settled bool      `json:"settled"`
-	// By is who started the print, kept so the message still names them once
-	// it is replaced by the outcome.
-	By *Person `json:"by,omitempty"`
+	// By is the person the message names and Credit what they did, kept so it
+	// still names them once it is replaced by the outcome.
+	By     *Person `json:"by,omitempty"`
+	Credit Credit  `json:"credit,omitempty"`
 }
 
 // Pending is a printer waiting for a person, or away during a print: noticed
@@ -289,7 +290,7 @@ func (n *Notifier) started(device string, j Job) []Action {
 		return nil
 	}
 
-	n.st.Jobs[j.ID] = &JobThread{Device: device, File: j.File, Started: j.Started, Posted: true, By: j.By}
+	n.st.Jobs[j.ID] = &JobThread{Device: device, File: j.File, Started: j.Started, Posted: true, By: j.By, Credit: j.Credit}
 	n.prune()
 
 	lines := []string{"▶ " + n.name(device) + " started " + fileName(j)}
@@ -297,16 +298,25 @@ func (n *Notifier) started(device string, j Job) []Action {
 		lines = append(lines, "About "+span(j.TimeRemaining)+" to go.")
 	}
 
-	return []Action{{Kind: ActPost, Thread: JobKey(j.ID), Message: Message{Lines: lines, Byline: startedBy(j.By)}}}
+	return []Action{{Kind: ActPost, Thread: JobKey(j.ID), Message: Message{Lines: lines, Byline: byline(j.By, j.Credit)}}}
 }
 
-// startedBy is the byline naming who started a print, or nil.
-func startedBy(who *Person) *Byline {
+// byline names the person of a print and what they did, or is nil.
+func byline(who *Person, credit Credit) *Byline {
 	if who == nil || (who.Chat == "" && who.Name == "") {
 		return nil
 	}
 
-	return &Byline{Text: "Started by", Who: *who}
+	text := "Started by"
+
+	switch credit {
+	case CreditRequested:
+		text = "Print requested by"
+	case CreditUploaded:
+		text = "Uploaded by"
+	}
+
+	return &Byline{Text: text, Who: *who}
 }
 
 // settled closes a print. gap is a print that started and ended while the bot
@@ -334,7 +344,7 @@ func (n *Notifier) settled(device string, j Job, gap bool) []Action {
 			{Kind: ActReply, Thread: JobKey(j.ID), Message: Message{Lines: []string{endLine(j)}}, StillOf: device},
 			{Kind: ActUpdate, Thread: JobKey(j.ID), Message: Message{Lines: []string{
 				outcomeIcon(j.Outcome) + " " + name + " " + outcomeVerb(j.Outcome) + " " + fileName(j),
-			}, Byline: startedBy(t.By)}},
+			}, Byline: byline(t.By, t.Credit)}},
 		}
 	}
 

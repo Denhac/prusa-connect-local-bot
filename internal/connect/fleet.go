@@ -156,6 +156,7 @@ func jobOf(j deviceapi.Job) domain.Job {
 	out := domain.Job{
 		ID:            j.ID,
 		File:          shown(j.DisplayName, j.Path),
+		Folder:        domain.PlaceOf(j.Path).Folder,
 		Progress:      j.Progress,
 		TimeRemaining: time.Duration(j.TimeRemaining) * time.Second,
 		Started:       j.Started,
