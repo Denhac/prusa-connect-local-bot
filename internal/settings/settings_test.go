@@ -25,7 +25,7 @@ func TestRead(t *testing.T) {
 		"channel name":    {sent: Sent{StatusChannel: "#bots"}, refused: "status_channel"},
 		"monthly sweep":   {sent: Sent{SweepInterval: "720h", DeleteAfter: "0"}},
 		"sweep off":       {sent: Sent{SweepInterval: "0"}},
-		"sweep too often": {sent: Sent{SweepInterval: "10m"}, refused: "sweep_interval"},
+		"sweep too often": {sent: Sent{SweepInterval: "1m"}, refused: `sweep_interval is "1m", and it is 0 or a duration of at least 1h`},
 		"sweep in days":   {sent: Sent{SweepInterval: "1d"}, refused: "sweep_interval"},
 		"delete at once":  {sent: Sent{DeleteAfter: "1s"}, refused: "delete_after"},
 		"no limit":        {sent: Sent{SweepMaxChanges: count(-1)}, refused: "sweep_max_changes"},

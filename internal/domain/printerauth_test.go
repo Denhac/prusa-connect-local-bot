@@ -273,7 +273,7 @@ func TestRulesLine(t *testing.T) {
 		t.Errorf("with the fleet:\n got %q\nwant %q", got, want)
 	}
 
-	if got := RulesLine(rules[:1], nil); strings.Contains(got, "not on the server") || !strings.Contains(got, "not applied yet") {
+	if got := RulesLine(rules[:1], nil); strings.Contains(got, "not on the server") || !strings.Contains(got, "not applied yet; the bot looks once a day, and a minute after a restart") {
 		t.Errorf("without the fleet: %q", got)
 	}
 }

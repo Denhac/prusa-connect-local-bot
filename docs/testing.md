@@ -187,9 +187,9 @@ a test member whose page does not (the other), and a printer nobody is printing 
 - [ ] `whoami` as the other member says they cannot use the printer and to run
       `refresh`. As the holder it says "yes, for MK4S Blue". `lookup` shows the
       holder's authorization "since …".
-- [ ] Lift the other member's block by hand on the Printer tab, then save any setting
-      to restart the module. A minute later it is still lifted, and the log has `an
-      admin lifted a block … while the rule names it`.
+- [ ] Lift the other member's block by hand on the Printer tab, then press
+      Restart for the module on the Extensions page. A minute later it is still
+      lifted, and the log has `an admin lifted a block … while the rule names it`.
 - [ ] `lock` the printer, then `unlock` it. Locked, the holder is blocked too. The
       unlock answers, and posts in #bots, that members with the authorization can use
       it again; the holder's block is gone and the other's stays lifted.

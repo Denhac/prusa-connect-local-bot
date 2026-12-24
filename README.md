@@ -102,7 +102,7 @@ the module runs idle and lists what is missing, in `/prusaconnect bot` and at `G
 | `printer_authorizations` | printers that need an authorization beyond `verify.authorization`, by printer name or id: `{"XL Multi": "Multi Tool 3D Printer User"}` (default `{}`). Every account whose member lacks the authorization is blocked on those printers, as a lock does; admins never are ([operations](docs/operations.md#printers-that-need-another-authorization)) |
 | `cameras` | optional: a printer's own Pi camera still address, by printer id, used before the server's camera and letting `snap` wait for a fresh picture: `{"<printer id>": "http://<Pi LAN address>:8555/v1/cameras/cam0/still"}`. LAN addresses only |
 | `issue_reasons` | the server's issue reasons that mean a printer needs a person (default `["awaiting_operator"]`) |
-| `sweep_interval` | how often every member's page is checked (default `24h`; `720h` is about monthly). `0` turns the sweep off |
+| `sweep_interval` | how often every member's page is checked (default `24h`; `720h` is about monthly; at least `1h`). `0` turns the sweep off |
 | `sweep_max_changes` | the most accounts the sweep turns off, and the most it deletes, in any 24 hours (default `5`). `0` changes nothing and only reports |
 | `delete_after` | how long an account stays off for a lapsed membership before it is deleted (default `2160h`, 90 days). `0` never deletes |
 

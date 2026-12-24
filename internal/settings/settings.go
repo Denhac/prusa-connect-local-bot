@@ -227,8 +227,8 @@ func duration(key, text string, fallback, least time.Duration, hint string) (tim
 
 	d, err := time.ParseDuration(text)
 	if err != nil || d < 0 || (d > 0 && d < least) {
-		return 0, fmt.Errorf("%w: %s is %q, and it is a duration of at least %s, such as 24h. %s",
-			ErrInvalid, key, text, least, hint)
+		return 0, fmt.Errorf("%w: %s is %q, and it is 0 or a duration of at least %dh, such as 24h. %s",
+			ErrInvalid, key, text, int(least.Hours()), hint)
 	}
 
 	return d, nil

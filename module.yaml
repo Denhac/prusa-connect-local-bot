@@ -16,7 +16,7 @@ title: Slack bot
 summary: Posts printer status to Slack, and lets denhac members manage their account with /prusaconnect.
 codeowner: denhac
 kind: sink
-version: 0.16.1
+version: 0.16.2
 license: MIT
 contract_major: 1
 openapi: openapi.json
@@ -122,7 +122,7 @@ options:
   - key: sweep_interval
     type: duration
     default: "24h"
-    summary: How often every member's page is checked, such as 24h for daily or 720h for about monthly. 0 turns the sweep off.
+    summary: How often every member's page is checked, such as 24h for daily or 720h for about monthly. At least 1h; a shorter time is refused and the module does not start. 0 turns the sweep off.
   - key: sweep_max_changes
     type: int
     default: "5"
@@ -130,7 +130,7 @@ options:
   - key: delete_after
     type: duration
     default: "2160h"
-    summary: How long an account stays off for a lapsed membership before it is deleted (2160h is 90 days). 0 never deletes.
+    summary: How long an account stays off for a lapsed membership before it is deleted (2160h is 90 days). At least 1h; 0 never deletes.
 
 platforms:
   - linux_arm64

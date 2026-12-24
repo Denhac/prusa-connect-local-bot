@@ -277,7 +277,8 @@ names printers with a similar name, and the log warns once.
 every restart and then once a day, and at once after anything it does itself (signup,
 `refresh`, `admin`, the sweep). So an operator account made by hand in the web app, or
 a printer that newly matches a rule, can reach the printer for up to a day; restart
-the module (save any setting) to apply it at once. Locked printers are still checked
+the module to apply it within a minute or so (**Restart** on the Extensions page; saving
+settings that have not changed restarts nothing). Locked printers are still checked
 every 5 minutes.
 
 **Letting one person use it without the authorization:** lift their block by hand on
@@ -434,6 +435,8 @@ Both settings take effect when saved; the module restarts on its own. Run
 | A member who holds the authorization is still blocked | their page has not been read since denhac gave it, or an admin let them through by hand during a lock that is still on | they run `refresh`; `lookup` shows whether the bot records the authorization |
 | `bot`: a printer authorization says "applied once the sweep has read every member's page" for longer than a few minutes | the sweep is waiting on denhac, or its account list could not be read | wait for the next look; the log's `sweep` lines say why |
 | `bot`: a printer authorization says "not on the server yet" for a printer that is there | the name in `printer_authorizations` is not the printer's name on the server | use the printer's name exactly as `status` shows it, or its id |
+| `bot`: a printer authorization says "not applied yet" | the printer was added or renamed since the bot's daily look | wait for the next one, or press **Restart** on the Extensions page, which applies it about a minute later |
+| The bot stops answering after a setting was saved, and the Extensions page says the module refused its settings | a value the bot does not take, such as a `sweep_interval` under `1h`. The server saves it before the bot reads it, and does not go back to the old one | set a value it takes and save; the bot starts again on its own |
 | `lock` says the bot "could not block every account on it yet" | the server refused a block, or the account list could not be read | nothing: the bot tries again every 5 minutes. If it lasts, the log's `lock:` lines say why |
 | A member still sees a locked printer | they are an admin, a block was lifted by hand, or their account was made in the last 5 minutes | look at the printer's Printer tab in the web app |
 | `snap`: "no camera set up" | no camera on the server for that printer, and no `cameras` override | add the camera on the server |

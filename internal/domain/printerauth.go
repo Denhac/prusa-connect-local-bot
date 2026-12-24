@@ -345,7 +345,7 @@ func RulesLine(rules []RuleStatus, printers []Printer) string {
 			part += ", but the printer is not on the server's list for the bot any more; its " + count(r.Blocked, "block") +
 				" are left as they are"
 		case r.PrinterID == "":
-			part += ", not applied yet; the bot looks every few minutes"
+			part += ", not applied yet; the bot looks once a day, and a minute after a restart"
 		case !r.Enforced:
 			part += ", applied once the sweep has read every member's page, a few minutes after a start"
 		default:

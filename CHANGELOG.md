@@ -4,6 +4,17 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.16.2 - 2026-12-24
+
+- `bot` says of a printer authorization that is "not applied yet" that the bot looks
+  once a day, and a minute after a restart. It still said "every few minutes", which
+  0.16.0 changed.
+- `sweep_interval` and `delete_after` say on the Extensions page that the shortest time
+  they take is `1h`, and the refusal of a shorter one says it more plainly. The server
+  saves a refused value and the module stays stopped until it is corrected.
+- The docs say to press Restart on the Extensions page to apply a printer authorization
+  at once. "Save any setting" was wrong: saving without a change restarts nothing.
+
 ## 0.16.1 - 2026-12-20
 
 - The printer windows and the help say "Choose" where they said "Tick": "Choose
