@@ -212,9 +212,14 @@ func classify(step string, err error) error {
 	return fmt.Errorf("%s: %w", step, err)
 }
 
+// acker acknowledges a Socket Mode request. *socketmode.Client is one.
+type acker interface {
+	Ack(req socketmode.Request, payload ...any) error
+}
+
 // dispatch handles one Socket Mode event. Every request is acknowledged at
 // once, inside Slack's 3 seconds; the answer follows through response_url.
-func (r *Runner) dispatch(ctx context.Context, client *socketmode.Client, api *slack.Client, ev socketmode.Event) {
+func (r *Runner) dispatch(ctx context.Context, client acker, api *slack.Client, ev socketmode.Event) {
 	switch ev.Type {
 	case socketmode.EventTypeConnecting:
 		r.set(domain.SlackConnecting, "")
@@ -236,6 +241,11 @@ func (r *Runner) dispatch(ctx context.Context, client *socketmode.Client, api *s
 		cb, ok := ev.Data.(slack.InteractionCallback)
 
 		switch {
+		case ok && cb.Type == slack.InteractionTypeViewSubmission && cb.View.CallbackID == domain.CallbackClose:
+			// An acknowledgement with nothing in it closes the window. The
+			// submit carries what its fields hold, which can be a password:
+			// nothing here reads it.
+			r.ack(client, ev)
 		case ok && cb.Type == slack.InteractionTypeViewSubmission && ev.Request != nil:
 			// The window stays open. The acknowledgement carries the answer
 			// when it is ready within ackWait, and "Working on it…" when not,
@@ -258,7 +268,7 @@ func (r *Runner) dispatch(ctx context.Context, client *socketmode.Client, api *s
 	}
 }
 
-func (r *Runner) ack(client *socketmode.Client, ev socketmode.Event) {
+func (r *Runner) ack(client acker, ev socketmode.Event) {
 	if ev.Request == nil {
 		return
 	}

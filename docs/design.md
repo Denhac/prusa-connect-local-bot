@@ -432,7 +432,13 @@ linked admin the server confirms (0.6.0).
 
 **Answers.**
 - Command answers go through `response_url`; answers to the menu go into its window.
-- **Passwords appear only in modals.**
+- **Passwords appear only in modals**, in a text box since 0.17.1: the Slack app on an
+  iPhone lets nobody select a modal's plain text, but does let them copy from a box.
+  - Slack asks for a submit on a modal with a box, so "Done" closes it. The submit
+    carries what the boxes hold, the password with it. `Runner.dispatch` acknowledges it
+    empty, which closes the modal, before anything reads or logs it.
+  - The boxes' ids are used by no other modal. When one modal replaces another, Slack
+    keeps what a box of the same id held.
 - If the person closed the modal before the password arrived, the bot answers
   ephemerally, without the password: "run `password` to get a new one".
 - `internal/slack/render.go` alone turns `domain.Message` into Block Kit, and golden
@@ -673,8 +679,8 @@ inactive, no authorization, 404, and a changed layout.
    - A 409 (someone took the name between the modal and the submit) reopens the
      choice in the modal, with the next free numbered name chosen.
 5. Store the member record, and close the entry.
-6. Show the username and password in the modal, once. Log an audit line without the
-   password.
+6. Show the username and password in the modal, once, in boxes they can be copied from.
+   Log an audit line without the password.
 
 **After a crash**, the entry is finished on start:
 - An account with that exact username, created no earlier than the entry, holding
@@ -728,7 +734,7 @@ old, deleted account id, and the person signs in with the new name and password.
    - If the account is lapsed, set the role to `operator` first.
    - Then set the password. A 5xx is retried, because the server may already have
      changed the password while old sessions still live.
-4. Show the new password in the modal, and log an audit line.
+4. Show the new password in the modal, in a box as at signup, and log an audit line.
 
 At most 3 signups and resets per person per 24 h, with the counters kept in the state
 file.
@@ -1339,7 +1345,7 @@ as `[redacted]`, and a test checks this.
 | Member codes and Slack identities seen by the wrong person | only `lookup` shows them, only to a confirmed admin, only ephemerally; every lookup is logged |
 | Phishing a link code | a nonce binds it to one Slack user, both sides name whom it links, wrong tries are limited, and it expires in 10 min |
 | The bot's password leaks | it is full control of the server: a dedicated account, a secret, loopback or TLS only, rotated in the web app |
-| A password is seen | shown once, in a modal, to its owner. Never in history or the logs |
+| A password is seen | shown once, in a modal, to its owner. Never in history or the logs. What "Done" sends back is dropped unread |
 | The `cameras` or `verify` settings point somewhere bad | cameras are checked when the connection is made. denhac addresses are built from a parsed code, with no redirects off-site |
 
 ## Maintainability

@@ -132,6 +132,8 @@ line says what to do, then what must happen.
       name, or lets them type one.
 - [ ] `signup` again. It says they already have the account.
 - [ ] `password`. A new password is shown once, and the old one stops working.
+- [ ] `signup` and `password` on an iPhone and on Android: press and hold the password,
+      then copy it. "Done" closes the window, and no "Working on it…" is left behind.
 - [ ] `whoami`. It shows the membership, the account and its state.
 - [ ] `link`, opening the address signed in as an admin, then typing the code and
       confirming. The person is linked as an admin.

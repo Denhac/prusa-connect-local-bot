@@ -4,6 +4,15 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.17.1 - 2026-12-24
+
+- **The new username and password can be copied on a phone.** Slack on an iPhone does not
+  let anyone select the text of a window, so `signup` and `password` now show both in
+  text boxes. Press and hold one to copy it. Editing a box changes nothing on the server.
+- Those windows have a "Done" button, because Slack asks for one on any window with a
+  text box. It closes the window. Slack sends the bot what the boxes hold when it is
+  pressed, and the bot drops that without reading or logging it.
+
 ## 0.17.0 - 2026-12-24
 
 - **A print started at the printer's screen says whose it is.** Backing out at the

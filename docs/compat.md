@@ -105,8 +105,8 @@ Library: `github.com/slack-go/slack v0.36.0` (`socketmode` included).
 | Slash command payload | `team_id` (another workspace is refused), `user_id`, `text`, `response_url` |
 | `users.info` (`users:read`) | `deleted`, `is_restricted`, `is_ultra_restricted`: refusing deactivated users and guests. Cached 10 minutes |
 | `team.profile.get`, `users.profile.get` (`users.profile:read`) | the workspace's field labels (cached an hour), and a user's custom field values by those labels |
-| Interactivity | `block_actions` (the confirm buttons, acknowledged at once) and `view_submission` (acknowledged with `response_action: update` to a "Working" window, then `views.update`) |
-| `views.open`, `views.update` | windows: `views.open` within 3 s of the command's `trigger_id`. Titles at most 24 characters |
+| Interactivity | `block_actions` (the confirm buttons, acknowledged at once) and `view_submission` (acknowledged with `response_action: update` to a "Working" window, then `views.update`). The submit of a window that only shows something, "Done" on a password, is acknowledged empty, which closes it |
+| `views.open`, `views.update` | windows: `views.open` within 3 s of the command's `trigger_id`. Titles at most 24 characters. A window with an `input` block must have a `submit` |
 | `conversations.open` (`im:write`) | the DM carrying the link address |
 | Slash command escaping | `should_escape: true`: a mention arrives as `<@U…|name>` |
 | `response_url` | the answer to a command, as `{"response_type":"ephemeral", "text", "blocks"}` |

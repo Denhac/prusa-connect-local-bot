@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/slack-go/slack"
+	"github.com/slack-go/slack/socketmode"
 
 	"github.com/denhac/prusa-connect-local-bot/internal/domain"
 	"github.com/denhac/prusa-connect-local-bot/internal/secret"
@@ -357,5 +359,74 @@ func TestInteractionOf(t *testing.T) {
 	click.ActionCallback.BlockActions = nil
 	if _, ok := interactionOf(click); ok {
 		t.Error("a click with no action was read")
+	}
+}
+
+// acks keeps the payload of each acknowledgement, nil for an empty one.
+type acks struct{ payloads []any }
+
+func (a *acks) Ack(_ socketmode.Request, payload ...any) error {
+	a.payloads = append(a.payloads, append(payload, nil)[0])
+
+	return nil
+}
+
+// clicks counts what reaches the bot.
+type clicks struct {
+	echo
+
+	mu   sync.Mutex
+	seen []domain.Interaction
+}
+
+func (c *clicks) Interact(_ context.Context, it domain.Interaction, _ domain.UI) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.seen = append(c.seen, it)
+}
+
+// TestClosingSubmit presses Done on a window that shows a password. The
+// acknowledgement is empty, which closes the window, and the password that
+// Slack sends along reaches neither the bot nor the log. Another window's
+// submit still reaches the bot.
+func TestClosingSubmit(t *testing.T) {
+	const password = "maple-river-lantern"
+
+	f := &fakeSlack{users: map[string]map[string]any{"U1": {"id": "U1"}}}
+	r, api, _ := newRunner(t, f, false)
+
+	var log bytes.Buffer
+
+	bot := &clicks{}
+	r.handler, r.log = bot, slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	submit := func(callback string) *acks {
+		var cb slack.InteractionCallback
+		cb.Type, cb.User.ID, cb.Team.ID = slack.InteractionTypeViewSubmission, "U1", team
+		cb.View.ID, cb.View.CallbackID = "V1", callback
+		cb.View.State = &slack.ViewState{Values: map[string]map[string]slack.BlockAction{
+			"shown-password": {"shown-password": {Type: "plain_text_input", Value: password}},
+		}}
+
+		got := &acks{}
+		r.dispatch(context.Background(), got, api, socketmode.Event{
+			Type: socketmode.EventTypeInteractive, Data: cb, Request: &socketmode.Request{EnvelopeID: "E1"},
+		})
+		r.wg.Wait()
+
+		return got
+	}
+
+	if got := submit(domain.CallbackClose); len(got.payloads) != 1 || got.payloads[0] != nil {
+		t.Errorf("Done was acknowledged with %+v", got.payloads)
+	}
+
+	if len(bot.seen) != 0 || strings.Contains(log.String(), password) {
+		t.Errorf("Done reached the bot %d times and logged %q", len(bot.seen), log.String())
+	}
+
+	if got := submit("signup-name"); len(got.payloads) != 1 || got.payloads[0] == nil || len(bot.seen) != 1 {
+		t.Errorf("another submit was acknowledged with %+v and reached the bot %d times", got.payloads, len(bot.seen))
 	}
 }

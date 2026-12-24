@@ -33,12 +33,20 @@ type Modal struct {
 	Footer  string
 	// Inputs are the fields, in order.
 	Inputs []Input
-	// Callback names what a submit is for. Empty is a window with no submit.
+	// Callback names what a submit is for. Empty is a window with no submit,
+	// and CallbackClose one whose submit only closes it.
 	Callback string
 	Submit   string
 	// Meta is handed back with the submit.
 	Meta string
 }
+
+// CallbackClose is the callback of a window that only shows something. Slack
+// asks for a submit on every window with a field, and sends the bot what the
+// fields hold when it is pressed. For this callback internal/slack closes the
+// window and drops that unread, so a password shown in a field goes no
+// further.
+const CallbackClose = "close"
 
 // Input is one field in a window: a line of text, a person to pick, or with
 // Choices, boxes to tick, one or more.

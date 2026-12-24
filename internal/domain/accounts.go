@@ -265,6 +265,27 @@ func (s *AccountsService) changeIt() string {
 	return "Sign in, then change it to a password of your own under Settings, Account in the printer server's web app."
 }
 
+// credentials is a window that shows a username and password, once. They are
+// in text fields because the Slack app on a phone lets nobody select a
+// window's plain text, but does let them copy from a field.
+//
+// The fields' IDs are not used by any other window: when a window replaces
+// another, Slack keeps what a field of the same ID held, so signup's
+// "username" would go on showing what the person typed there.
+func (s *AccountsService) credentials(title, username, password string, lines ...string) Modal {
+	return Modal{
+		Title: title,
+		Lines: append(lines, s.changeIt()),
+		Link:  s.cfg.AccountURL,
+		Inputs: []Input{
+			{ID: "shown-username", Label: "Username", Initial: username},
+			{ID: "shown-password", Label: "Password", Initial: password,
+				Hint: "To copy it on a phone, press and hold it. Editing it here does not change your password."},
+		},
+		Callback: CallbackClose, Submit: "Done",
+	}
+}
+
 func window(title string, lines ...string) Modal { return Modal{Title: title, Lines: lines} }
 
 // ----- signup --------------------------------------------------------------
@@ -496,15 +517,8 @@ func (s *AccountsService) create(ctx context.Context, ui UI, id string, r Reques
 	s.keepBlocks(ctx) // blocked at once on a locked printer, and on one that needs an authorization it lacks
 	s.log.Info("account created", "account", acct.Username, "slack", r.User, "replaced", old != "")
 
-	w := Modal{
-		Title: "Your account",
-		Lines: []string{
-			"Your account on the printer server is ready. Copy the password now: it is not shown again.",
-			s.changeIt(),
-		},
-		Fields: []Field{{Label: "Username", Value: acct.Username}, {Label: "Password", Value: password}},
-		Link:   s.cfg.AccountURL,
-	}
+	w := s.credentials("Your account", acct.Username, password,
+		"Your account on the printer server is ready. Copy the password below now: it is not shown again.")
 	show(ctx, ui, id, w, Message{Lines: []string{
 		"Your account " + acct.Username + " is ready, but the window closed before the password could be shown.",
 		"Run " + SlashCommand + " password to get a new one.",
@@ -655,16 +669,9 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 	s.save()
 	s.log.Info("password reset", "account", acct.Username, "slack", r.User)
 
-	w := Modal{
-		Title: "New password",
-		Lines: []string{
-			"Copy the password now: it is not shown again.",
-			"Anywhere you were signed in with the old password has been logged off.",
-			s.changeIt(),
-		},
-		Fields: []Field{{Label: "Username", Value: acct.Username}, {Label: "Password", Value: password}},
-		Link:   s.cfg.AccountURL,
-	}
+	w := s.credentials("New password", acct.Username, password,
+		"Copy the password below now: it is not shown again.",
+		"Anywhere you were signed in with the old password has been logged off.")
 	show(ctx, ui, id, w, Message{Lines: []string{
 		"Your password was reset, but the window closed before it could be shown.",
 		"Run " + SlashCommand + " password again for another.",

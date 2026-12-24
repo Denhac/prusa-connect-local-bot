@@ -239,6 +239,17 @@ func fieldOf(m Modal, label string) string {
 	return ""
 }
 
+// shownIn is what a window shows in the text field with that label.
+func shownIn(m Modal, label string) string {
+	for _, in := range m.Inputs {
+		if in.Label == label {
+			return in.Initial
+		}
+	}
+
+	return ""
+}
+
 func linesOf(m Modal) string { return strings.Join(m.Lines, " ") }
 
 func TestSignup(t *testing.T) {
@@ -248,7 +259,7 @@ func TestSignup(t *testing.T) {
 	w.svc.Signup(context.Background(), Request{User: "U1"}, ui)
 
 	got := ui.last()
-	if fieldOf(got, "Username") != "example.user" || strings.Count(fieldOf(got, "Password"), "-") != 2 ||
+	if shownIn(got, "Username") != "example.user" || strings.Count(shownIn(got, "Password"), "-") != 2 ||
 		!strings.Contains(linesOf(got), "change it") || got.Link != "https://printserver.example/settings/account" {
 		t.Fatalf("signup showed %+v", got)
 	}
@@ -262,7 +273,7 @@ func TestSignup(t *testing.T) {
 		t.Errorf("saved %+v, journal %v", rec, w.saved.Journal)
 	}
 
-	if acct := w.accounts.get(rec.AccountID); acct == nil || acct.Role != RoleOperator || w.accounts.passwords[acct.ID] != fieldOf(got, "Password") {
+	if acct := w.accounts.get(rec.AccountID); acct == nil || acct.Role != RoleOperator || w.accounts.passwords[acct.ID] != shownIn(got, "Password") {
 		t.Errorf("the server holds %+v", acct)
 	}
 
@@ -327,8 +338,17 @@ func TestSignupNameTaken(t *testing.T) {
 			Inputs: map[string]string{"username": typed}, ModalID: "V1"}, ui)
 	}
 
-	if got := ui.last(); fieldOf(got, "Username") != "my.name" {
+	got := ui.last()
+	if shownIn(got, "Username") != "my.name" {
 		t.Errorf("the typed name made %+v", got)
+	}
+
+	// Slack keeps what a field of the same ID held when a window replaces
+	// another, so the password window may share none with this one.
+	for _, in := range got.Inputs {
+		if in.ID == ask.Inputs[0].ID {
+			t.Errorf("the password window reuses the field %q", in.ID)
+		}
 	}
 
 	if w.saved.Members["ABCD"].Username != "my.name" {
@@ -357,7 +377,7 @@ func TestSignupRename(t *testing.T) {
 	w.svc.SignupSubmit(context.Background(), Interaction{User: "U1", Callback: "signup-replace", Meta: ui.last().Meta, ModalID: "V1"}, ui)
 
 	rec := w.saved.Members["ABCD"]
-	if fieldOf(ui.last(), "Username") != "renamed.person" || rec.Username != "renamed.person" || w.accounts.get(old) != nil {
+	if shownIn(ui.last(), "Username") != "renamed.person" || rec.Username != "renamed.person" || w.accounts.get(old) != nil {
 		t.Errorf("after the replacement: %+v, %+v, old there: %v", ui.last(), rec, w.accounts.get(old) != nil)
 	}
 }
@@ -381,6 +401,38 @@ func TestSignupAnotherSlackUser(t *testing.T) {
 	if !strings.Contains(linesOf(ui.last()), "already belongs to another Slack user") {
 		t.Errorf("said %+v", ui.last())
 	}
+}
+
+// TestPasswordWindowsCanBeCopiedFrom keeps the username and password of both
+// windows in text fields, which a phone can copy from, and out of the plain
+// text. Their submit only closes the window.
+func TestPasswordWindowsCanBeCopiedFrom(t *testing.T) {
+	w := newWorld(t)
+
+	check := func(name string, run func(context.Context, Request, UI)) {
+		t.Helper()
+
+		ui := &fakeUI{}
+		run(context.Background(), Request{User: "U1"}, ui)
+
+		got := ui.last()
+		password := w.accounts.passwords[w.saved.Members["ABCD"].AccountID]
+
+		if password == "" || shownIn(got, "Password") != password || shownIn(got, "Username") != "example.user" {
+			t.Errorf("%s: the fields hold %+v", name, got.Inputs)
+		}
+
+		if got.Callback != CallbackClose || got.Submit == "" {
+			t.Errorf("%s: the submit is %q for %q", name, got.Submit, got.Callback)
+		}
+
+		if strings.Contains(linesOf(got)+fmtFields(got.Fields)+got.Meta, password) {
+			t.Errorf("%s: the password is outside its field: %+v", name, got)
+		}
+	}
+
+	check("signup", w.svc.Signup)
+	check("password", w.svc.Password)
 }
 
 func TestSignupClosedWindowNeverLeaksThePassword(t *testing.T) {
@@ -422,7 +474,7 @@ func TestPassword(t *testing.T) {
 	ui := &fakeUI{}
 	w.svc.Password(context.Background(), Request{User: "U1"}, ui)
 
-	got := fieldOf(ui.last(), "Password")
+	got := shownIn(ui.last(), "Password")
 	if strings.Count(got, "-") != 2 || strings.Count(first, "-") != 2 || !strings.Contains(linesOf(ui.last()), "change it") {
 		t.Errorf("passwords %q and %q are not three words, or the window does not ask to change it", first, got)
 	}
