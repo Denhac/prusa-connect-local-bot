@@ -78,9 +78,15 @@ Then, on the server's **Extensions** page, choose **Install** (the first time) o
 release, and takes an update back by itself if the new one does not start within a
 minute. `deploy/deploy.sh status rpi@<server>` shows the module's recent log lines.
 
-`deploy.sh` takes the same `SSHPASS` and `PI_SUDO_PASSWORD` variables as the sister
-project's scripts, and checks host keys strictly (`SSH_KNOWN_HOSTS` names a
-known_hosts file of your own). Run `deploy/deploy.sh` alone for the details.
+`deploy.sh` signs in with an SSH key or a password:
+- **With a key** in your agent or `~/.ssh/config`, set nothing. `push` and `backup` also
+  need sudo, which a key does not give: they ask for the password in the terminal,
+  unless sudo asks for none at the moment.
+- **With a password**, set the same `SSHPASS` and `PI_SUDO_PASSWORD` variables as for the
+  sister project's scripts.
+
+It checks host keys strictly (`SSH_KNOWN_HOSTS` names a known_hosts file of your own).
+The top of `deploy/deploy.sh` has the details.
 
 ## Settings
 

@@ -6,7 +6,15 @@
 #   deploy/deploy.sh status HOST               the module's recent lines in the server's journal
 #   deploy/deploy.sh backup HOST [DIR]         make a server backup on HOST and copy it into DIR (default .)
 #
-# HOST is what ssh takes, such as rpi@printserver.
+# HOST is what ssh takes, such as rpi@printserver, or a Host of your ~/.ssh/config.
+#
+# Signing in works with an SSH key or a password. A key your ssh knows, from an
+# agent or ~/.ssh/config, needs nothing set here. Without one, set SSHPASS, or let
+# ssh ask in the terminal.
+#
+# push and backup also need sudo on HOST, which a key does not give. They use
+# PI_SUDO_PASSWORD or SSHPASS when one is set, then sudo that asks for nothing at
+# the moment, and else ask for the password in the terminal without showing it.
 #
 # push copies the release into the directory the server's core.modules_local
 # names (README.md, "Deploying"). The running module is not touched: an admin
@@ -23,8 +31,9 @@
 # how to restore one.
 #
 # Environment:
-#   SSHPASS           the login password, when the host has no SSH key for you (needs sshpass)
-#   PI_SUDO_PASSWORD  the sudo password on the host; SSHPASS when unset
+#   SSHPASS           the login password, when you have no SSH key for the host (needs sshpass)
+#   PI_SUDO_PASSWORD  the sudo password on the host; SSHPASS when unset. Neither is needed
+#                     with a key: see above
 #   SSH_KNOWN_HOSTS   a known_hosts file to check the host key against (it is always checked)
 #   MODULES_LOCAL_DIR the directory core.modules_local names
 #                     (default /var/lib/prusa-connect/modules-local/slack-bot)
@@ -61,6 +70,47 @@ remote() {
 	fi
 }
 
+# sudo_password sets pw to the sudo password for HOST, or to nothing when sudo
+# asks for none there. It runs before anything is copied or made.
+sudo_password() {
+	pw=${PI_SUDO_PASSWORD:-${SSHPASS:-}}
+	[ -z "$pw" ] || return 0
+
+	rc=0
+	remote "$1" 'sudo -n true 2>/dev/null' </dev/null || rc=$?
+
+	case $rc in
+	0) return 0 ;;
+	255) fail "cannot sign in to $1. Load your SSH key (ssh-add), or set SSHPASS to the login password" ;;
+	esac
+
+	[ -t 0 ] || fail "sudo on $1 needs a password, and there is no terminal to ask in. Set PI_SUDO_PASSWORD," \
+		"or open sudo first with: ssh -t $1 sudo -v (enough where sudo is shared between sessions, as on Raspberry Pi OS)"
+
+	printf 'sudo password on %s: ' "$1" >&2
+	trap 'stty echo; echo >&2; exit 130' INT TERM
+	stty -echo
+	IFS= read -r pw || :
+	stty echo
+	trap - INT TERM
+	echo >&2
+	[ -n "$pw" ] || fail "no password given"
+}
+
+# OPEN_SUDO starts a remote script that uses sudo. It reads the sudo password,
+# which may be empty, from the first line of standard input, so the password
+# never lands in a file or on a command line.
+# shellcheck disable=SC2016 # the remote shell expands it.
+OPEN_SUDO='set -e
+IFS= read -r pw
+if [ -n "$pw" ]; then
+	printf "%s\n" "$pw" | sudo -S -p "" -v 2>/dev/null || sudo -n true 2>/dev/null ||
+		{ echo "sudo refused the password" >&2; exit 1; }
+else
+	sudo -n true 2>/dev/null || { echo "sudo needs a password" >&2; exit 1; }
+fi
+unset pw'
+
 # newest is the release directory with the highest version under bin/release.
 newest() {
 	dir=$(find bin/release -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)
@@ -75,18 +125,15 @@ push() {
 	( cd "$release" && sha256sum --quiet -c checksums.txt ) || fail "$release does not match its checksums.txt"
 	version=$(sed -n 's/^version: *//p' "$release/module.yaml")
 
+	sudo_password "$host"
+
 	echo "copying $release ($version) to $host:$DEST"
 
-	# The first line on standard input is the sudo password, which the remote
-	# shell reads before the archive that follows. It never lands in a file
-	# or on a command line.
+	# OPEN_SUDO reads the first line, before the archive that follows.
 	{
-		printf '%s\n' "${PI_SUDO_PASSWORD:-${SSHPASS:-}}"
+		printf '%s\n' "$pw"
 		tar -C "$release" -czf - .
-	} | remote "$host" "
-		set -e
-		IFS= read -r pw
-		printf '%s\n' \"\$pw\" | sudo -S -p '' -v 2>/dev/null || sudo -n -v
+	} | remote "$host" "$OPEN_SUDO
 		sudo -n sh -c '
 			set -e
 			mkdir -p \"\$(dirname \"$DEST\")\"
@@ -103,14 +150,10 @@ push() {
 	echo "Now open the server's Extensions page and choose Install or Update for the Slack bot."
 }
 
-# sudoed runs a shell command as root on HOST. The sudo password goes on the
-# first line of standard input, never on a command line.
+# sudoed runs a shell script that uses sudo on HOST, after sudo_password.
 sudoed() {
 	host=$1; script=$2
-	printf '%s\n' "${PI_SUDO_PASSWORD:-${SSHPASS:-}}" | remote "$host" "
-		set -e
-		IFS= read -r pw
-		printf '%s\n' \"\$pw\" | sudo -S -p '' -v 2>/dev/null || sudo -n -v
+	printf '%s\n' "$pw" | remote "$host" "$OPEN_SUDO
 		$script
 	"
 }
@@ -118,6 +161,8 @@ sudoed() {
 backup() {
 	host=$1; out=$2
 	[ -d "$out" ] || fail "$out is not a directory"
+
+	sudo_password "$host"
 
 	echo "making a server backup on $host (this copies its databases and module releases: some seconds)"
 	answer=$(sudoed "$host" "sudo -n -u '$OWNER' sh -c \"cd '$HOME_DIR' && exec '$BIN' backup create -config '$CONFIG' -json\"") ||

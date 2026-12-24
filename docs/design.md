@@ -1326,9 +1326,10 @@ release builds for `linux/arm64` and `linux/amd64`.
 - **Once, with a server restart at a quiet time:** add `core.modules_local` naming
   `/var/lib/prusa-connect/modules-local/slack-bot` to the server's config.
 - **Every install and update after that, with no restart:**
-  1. `deploy/deploy.sh push HOST` copies a release there over SSH. It uses the sister
-     project's `SSHPASS` and `PI_SUDO_PASSWORD` variables, and a known-hosts file of
-     its own.
+  1. `deploy/deploy.sh push HOST` copies a release there over SSH. It signs in with an
+     SSH key, or with the sister project's `SSHPASS` and `PI_SUDO_PASSWORD`
+     variables. With a key it asks for the sudo password in the terminal when sudo
+     needs one. It takes a known-hosts file of its own.
   2. An admin clicks Install or Update on the Extensions page, approves the requests,
      and enters the settings.
   3. The server keeps the previous release and rolls back by itself if the new one is
