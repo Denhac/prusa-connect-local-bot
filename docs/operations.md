@@ -384,7 +384,8 @@ against the system's certificate store:
   `sudo update-ca-certificates --fresh`.
 
 Both settings take effect when saved; the module restarts on its own. Run
-`/prusaconnect bot`, then `snap`, to see that the bot signs in.
+`/prusaconnect bot`, then post a `status` in #bots: its camera pictures show that the bot
+signs in.
 
 ## Updating and going back
 
@@ -443,4 +444,4 @@ Both settings take effect when saved; the module restarts on its own. Run
 | The bot stops answering after a setting was saved, and the Extensions page says the module refused its settings | a value the bot does not take, such as a `sweep_interval` under `1h`. The server saves it before the bot reads it, and does not go back to the old one | set a value it takes and save; the bot starts again on its own |
 | `lock` says the bot "could not block every account on it yet" | the server refused a block, or the account list could not be read | nothing: the bot tries again every 5 minutes. If it lasts, the log's `lock:` lines say why |
 | A member still sees a locked printer | they are an admin, a block was lifted by hand, or their account was made in the last 5 minutes | look at the printer's Printer tab in the web app |
-| `snap`: "no camera set up" | no camera on the server for that printer, and no `cameras` override | add the camera on the server |
+| A status posted in #bots has no picture of a printer, and the window does not say why | no camera on the server for that printer, and no `cameras` override | add the camera on the server |

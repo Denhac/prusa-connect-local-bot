@@ -103,10 +103,8 @@ func Commands() []Command {
 	person := []Ask{{ID: "who", Kind: AskPerson, Label: "Who"}}
 
 	return []Command{
-		{Name: "status", Summary: "Choose printers and see what they are doing, or post it in #bots.", Who: InBots, Group: groupPrinters},
+		{Name: "status", Summary: "See what printers are doing, or post it in #bots with camera pictures.", Who: InBots, Group: groupPrinters},
 		{Name: "jobs", Summary: "Choose printers and see their last prints.", Who: InBots, Group: groupPrinters},
-		{Name: "snap", Summary: "Choose printers and post a picture from each one's camera in #bots.", Who: InBots, Group: groupPrinters,
-			Aliases: []string{"snapshot", "cam", "camera"}},
 		{Name: "signup", Summary: "Make your account (denhac members with 3D Printer User).", Who: Anyone, Group: groupAccount},
 		{Name: "password", Summary: "Set a new password on your account.", Who: Anyone, Group: groupAccount},
 		{Name: "whoami", Summary: "What the bot knows about you. It reads your member page again, so a new authorization counts at once.", Who: Anyone, Group: groupAccount,

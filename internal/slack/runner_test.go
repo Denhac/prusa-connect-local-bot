@@ -245,7 +245,7 @@ func TestModalChoices(t *testing.T) {
 
 	encoded, err := json.Marshal(modalView(domain.Modal{Title: "Printer status", Inputs: []domain.Input{
 		{ID: "printers", Label: "Printers", Choices: few},
-		{ID: "post", Label: "Share", Optional: true, Choices: []domain.Choice{{Value: "post", Label: "Post it"}}},
+		{ID: "post", Label: "Share", Optional: true, Choices: []domain.Choice{{Value: "post", Label: "Post it", Ticked: true}}},
 	}}))
 	if err != nil {
 		t.Fatal(err)
@@ -257,13 +257,20 @@ func TestModalChoices(t *testing.T) {
 		}
 	}
 
+	// Only the box that starts ticked is sent as ticked.
+	if out := string(encoded); strings.Count(out, `"initial_options"`) != 1 ||
+		!strings.Contains(out, `"initial_options":[{"text":{"type":"plain_text","text":"Post it","emoji":false},"value":"post"}]`) {
+		t.Errorf("the ticked box went out as %s", out)
+	}
+
 	var many []domain.Choice
 	for i := range 12 {
-		many = append(many, domain.Choice{Value: fmt.Sprint(i), Label: fmt.Sprint("printer ", i), Detail: "idle"})
+		many = append(many, domain.Choice{Value: fmt.Sprint(i), Label: fmt.Sprint("printer ", i), Detail: "idle", Ticked: i == 3})
 	}
 
 	encoded, _ = json.Marshal(modalView(domain.Modal{Inputs: []domain.Input{{ID: "printers", Label: "Printers", Choices: many}}}))
-	if !strings.Contains(string(encoded), `"type":"multi_static_select"`) || strings.Contains(string(encoded), `"description"`) {
+	if !strings.Contains(string(encoded), `"type":"multi_static_select"`) || strings.Contains(string(encoded), `"description"`) ||
+		!strings.Contains(string(encoded), `"initial_options":[{"text":{"type":"plain_text","text":"printer 3"`) {
 		t.Errorf("12 choices went out as %s", encoded)
 	}
 }

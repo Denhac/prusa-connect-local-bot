@@ -3,7 +3,6 @@ package domain
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -289,7 +288,7 @@ func TestBotStatusWithoutTheFleet(t *testing.T) {
 func TestMemberCommandsOnlyInBots(t *testing.T) {
 	bot := newBot(fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S-1", Connected: true}}}, &fakeChat{}, nil)
 
-	for _, cmd := range []string{"status", "jobs", "snap"} {
+	for _, cmd := range []string{"status", "jobs"} {
 		got := ask(bot, Request{Channel: "C0PUBLIC", Text: cmd})
 		if !strings.Contains(text(got), "in #bots") {
 			t.Errorf("%s outside #bots answered %s", cmd, text(got))
@@ -360,7 +359,7 @@ func TestStatusPicker(t *testing.T) {
 
 	choices := picker.Inputs[0].Choices
 	if len(choices) != 3 || choices[1] != (Choice{Value: "a", Label: "MK4S-1", Detail: "printing"}) || choices[0].Detail != "offline" ||
-		!picker.Inputs[1].Optional {
+		!picker.Inputs[1].Optional || !picker.Inputs[1].Choices[0].Ticked || choices[0].Ticked {
 		t.Errorf("the choices are %+v", picker.Inputs)
 	}
 
@@ -389,6 +388,65 @@ func TestStatusPicker(t *testing.T) {
 	gone := submit(map[string][]string{"printers": {"zz"}}, bots).last()
 	if !strings.Contains(strings.Join(gone.Lines, " "), "gone") {
 		t.Errorf("a printer that went away: %+v", gone)
+	}
+}
+
+// TestStatusPostedHasPictures posts a picture from each ticked printer's
+// camera after a status posted in #bots, and none for a status shown in the
+// window.
+func TestStatusPostedHasPictures(t *testing.T) {
+	fleet := fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S-1"}, {ID: "b", Name: "XL"}, {ID: "c", Name: "Mini"}, {ID: "d", Name: "MK4S-2"}}}
+	stills := fakeStills{cameras: map[string]error{"a": nil, "b": ErrCameraBusy, "d": nil}}
+
+	open := func(stills Stills) string {
+		ui := &fakeUI{}
+		newBot(fleet, &fakeChat{}, stills).Handle(context.Background(), Request{Channel: bots, Text: "status"}, ui)
+
+		return ui.last().Inputs[1].Choices[0].Label
+	}
+
+	if with, without := open(stills), open(fakeStills{}); !strings.Contains(with, "camera pictures") || strings.Contains(without, "camera") {
+		t.Errorf("the box to post says %q with cameras and %q without", with, without)
+	}
+
+	submit := func(chat *fakeChat, picked map[string][]string) *fakeUI {
+		ui := &fakeUI{}
+		newBot(fleet, chat, stills).Interact(context.Background(),
+			Interaction{Callback: statusPick, ModalID: "V1", Meta: bots, Picked: picked}, ui)
+
+		return ui
+	}
+
+	all := []string{"a", "b", "c", "d"}
+
+	chat := &fakeChat{}
+	if submit(chat, map[string][]string{"printers": all}); len(chat.posts) != 0 || len(chat.uploads) != 0 {
+		t.Errorf("a status for the window posted %+v and %v", chat.posts, chat.uploads)
+	}
+
+	ui := submit(chat, map[string][]string{"printers": all, "post": {"post"}})
+	if len(chat.posts) != 1 || len(chat.uploads) != 2 ||
+		!strings.HasPrefix(chat.uploads[0], "MK4S-1 at ") || !strings.HasPrefix(chat.uploads[1], "MK4S-2 at ") {
+		t.Errorf("posted %+v and %v", chat.posts, chat.uploads)
+	}
+
+	// The window says which picture is missing, and nothing of the printer
+	// that has no camera.
+	if lines := ui.last().Lines; len(lines) != 2 || lines[0] != "Posted in #bots." || !strings.HasPrefix(lines[1], "XL's camera has no recent picture") {
+		t.Errorf("the window says %q", lines)
+	}
+
+	// A status that cannot be posted sends no pictures.
+	refused := &fakeChat{err: ErrNotInChannel}
+
+	ui = submit(refused, map[string][]string{"printers": all, "post": {"post"}})
+	if len(refused.uploads) != 0 || !strings.Contains(strings.Join(ui.last().Lines, " "), "Invite it with /invite") {
+		t.Errorf("a refused status was followed by %v and the window says %q", refused.uploads, ui.last().Lines)
+	}
+
+	typed := &fakeChat{}
+	if got := ask(newBot(fleet, typed, stills), Request{Channel: bots, Text: "status --here mk4s-1"}); text(got) != "\nPosted." || len(typed.uploads) != 1 {
+		t.Errorf("status --here answered %q and uploaded %v", text(got), typed.uploads)
 	}
 }
 
@@ -539,113 +597,24 @@ func TestJobsPicker(t *testing.T) {
 	}
 }
 
-func TestSnap(t *testing.T) {
-	fleet := fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S-1"}, {ID: "b", Name: "XL"}, {ID: "c", Name: "Mini"}}}
-	stills := fakeStills{cameras: map[string]error{"a": nil, "b": ErrCameraBusy}}
-
-	cases := map[string]string{
-		"snap mk4s": "Posted.",
-		"snap xl":   "XL's camera has no recent picture",
-		"snap mini": "Mini has no camera set up.",
-	}
-
-	for in, want := range cases {
-		chat := &fakeChat{}
-
-		got := ask(newBot(fleet, chat, stills), Request{Channel: bots, Text: in})
-		if !strings.Contains(text(got), want) {
-			t.Errorf("%s answered %q, want %q", in, text(got), want)
-		}
-
-		if want == "Posted." && (len(chat.uploads) != 1 || !strings.HasPrefix(chat.uploads[0], "MK4S-1 at ")) {
-			t.Errorf("%s uploaded %v", in, chat.uploads)
-		}
-	}
-}
-
-// TestSnapNotInChannel says to invite the bot when Slack will not take the
-// picture because the bot is not in the channel.
-func TestSnapNotInChannel(t *testing.T) {
-	fleet := fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S-1"}}}
-	stills := fakeStills{cameras: map[string]error{"a": nil}}
-	chat := &fakeChat{err: fmt.Errorf("file upload: %w: not_in_channel", ErrNotInChannel)}
-
-	got := ask(newBot(fleet, chat, stills), Request{Channel: bots, Text: "snap mk4s-1"})
-	if !strings.Contains(text(got), "Invite it with /invite") {
-		t.Errorf("snap answered %q", text(got))
-	}
-}
-
-// TestSnapPicker opens a window of the printers with a camera, posts a
-// picture from each ticked one in #bots, and says how each went.
-func TestSnapPicker(t *testing.T) {
-	fleet := fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S-1", Connected: true, State: "IDLE"}, {ID: "b", Name: "XL"}, {ID: "c", Name: "Mini"}}}
-	stills := fakeStills{cameras: map[string]error{"a": nil, "b": ErrCameraBusy}}
-	chat := &fakeChat{}
-	bot := newBot(fleet, chat, stills)
-
-	ui := &fakeUI{}
-	bot.Handle(context.Background(), Request{Channel: bots, Text: "camera"}, ui)
-
-	picker := ui.last()
-	if picker.Callback != snapPick || picker.Meta != bots || len(picker.Inputs) != 1 || len(picker.Inputs[0].Choices) != 2 ||
-		picker.Inputs[0].Choices[0] != (Choice{Value: "a", Label: "MK4S-1", Detail: "idle"}) {
-		t.Fatalf("snap opened %+v", picker)
-	}
-
-	done := &fakeUI{}
-	bot.Interact(context.Background(), Interaction{Callback: snapPick, ModalID: "V1", Meta: bots, Picked: map[string][]string{"printers": {"a", "b"}}}, done)
-
-	lines := strings.Join(done.last().Lines, "\n")
-	if len(chat.uploads) != 1 || !strings.Contains(lines, "MK4S-1: posted in #bots.") || !strings.Contains(lines, "XL's camera has no recent picture") {
-		t.Errorf("posted %v and said %q", chat.uploads, lines)
-	}
-
-	other := &fakeUI{}
-	bot.Interact(context.Background(), Interaction{Callback: snapPick, ModalID: "V1", Meta: "C0OTHER", Picked: map[string][]string{"printers": {"a"}}}, other)
-
-	if len(chat.uploads) != 1 || !strings.Contains(strings.Join(other.last().Lines, " "), "only in #bots") {
-		t.Errorf("a window from another channel posted: %+v", other.last())
-	}
-
-	// With no window to open, it asks which printer, as before.
-	noWindow := &fakeUI{openErr: errors.New("no trigger")}
-	bot.Handle(context.Background(), Request{Channel: bots, Text: "snap"}, noWindow)
-
-	if got := text(noWindow.said[len(noWindow.said)-1]); !strings.Contains(got, "Which printer? These have a camera: MK4S-1, XL.") {
-		t.Errorf("snap with no window said %q", got)
-	}
-
-	// With one camera, it opens the window too, and posts nothing yet.
-	one, oneUI := &fakeChat{}, &fakeUI{}
-	oneBot := newBot(fleet, one, fakeStills{cameras: map[string]error{"a": nil}})
-	oneBot.Handle(context.Background(), Request{Channel: bots, Text: "snap"}, oneUI)
-
-	if len(one.uploads) != 0 || oneUI.last().Callback != snapPick || len(oneUI.last().Inputs[0].Choices) != 1 {
-		t.Errorf("snap with one camera posted %v and opened %+v", one.uploads, oneUI.last())
-	}
-
-	// With one camera and no window to open, it posts that one.
-	oneBot.Handle(context.Background(), Request{Channel: bots, Text: "snap"}, &fakeUI{openErr: errors.New("no trigger")})
-
-	if len(one.uploads) != 1 {
-		t.Errorf("snap with one camera and no window posted %v", one.uploads)
-	}
-}
-
-// TestAliases sends snapshot, cam and camera to snap, lists them on snap's
-// help line, and gives none of them a line of its own.
+// TestAliases finds a command by its other word, which help lists on the
+// command's own line, and holds every word to one command.
 func TestAliases(t *testing.T) {
-	for _, word := range []string{"snapshot", "cam", "camera", "SNAPSHOT"} {
-		name, _ := Parse(word)
-		if c, ok := Lookup(name); !ok || c.Name != "snap" {
-			t.Errorf("%s finds %+v", word, c)
-		}
+	name, _ := Parse("REFRESH")
+	if c, ok := Lookup(name); !ok || c.Name != "whoami" {
+		t.Errorf("refresh finds %+v", c)
 	}
 
 	help := helpText(Help(true))
-	if !strings.Contains(help, "Also: snapshot, cam, camera.") || strings.Contains(help, SlashCommand+" cam ") {
+	if !strings.Contains(help, "Also: refresh.") || strings.Contains(help, SlashCommand+" refresh ") {
 		t.Errorf("help is\n%s", help)
+	}
+
+	// Pictures come with a status posted in #bots, and have no command.
+	for _, word := range []string{"snap", "snapshot", "cam", "camera"} {
+		if c, ok := Lookup(word); ok {
+			t.Errorf("%s still finds %s", word, c.Name)
+		}
 	}
 
 	words := map[string]bool{}

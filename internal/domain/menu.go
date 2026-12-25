@@ -78,7 +78,7 @@ func (b *Bot) menuWindow(channel string, admin, admins bool) Modal {
 		}
 
 		if !b.inBots(channel) && b.cfg.StatusChannel != "" {
-			lines = append(lines, "The printer commands (status, jobs, snap) are in this menu in #bots.")
+			lines = append(lines, "The printer commands (status, jobs) are in this menu in #bots.")
 		}
 	}
 

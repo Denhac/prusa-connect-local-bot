@@ -94,25 +94,27 @@ line says what to do, then what must happen.
       the thread.
 - [ ] A printer that waits for a person (`awaiting_operator`) posts once. A printer
       that drops off mid-print posts once.
-- [ ] `status` in #bots opens a window listing every printer with its state. Ticking
-      two and pressing Show puts their status in the window. Ticking "Post the answer
-      in #bots" too posts it in #bots instead.
+- [ ] `status` in #bots opens a window listing every printer with its state. The box
+      "Post the answer in #bots" starts ticked. Ticking two printers and pressing Show
+      posts their status in #bots, followed by a picture from each one that has a camera.
+      The window then says "Posted in #bots." and names any picture it could not get.
+- [ ] The same with "Post the answer in #bots" unticked shows the status in the window,
+      and posts nothing.
+- [ ] The same with every printer ticked: all the pictures arrive, and the window does
+      not stay at "Adding the camera pictures…".
 - [ ] `status` of a printer whose start post names somebody says the same with their
       display name, and mentions nobody, in the window and posted in #bots.
-- [ ] `snap` in #bots opens a window of the printers with a camera. Ticking two and
-      pressing Post posts a picture of each in #bots, and the window says how each went.
-      `snapshot`, `cam` and `camera` do the same, and `help` lists them only on snap's
-      line.
 - [ ] `jobs` in #bots opens a window of every printer. Ticking some and pressing Show
-      lists their last prints in the window. Outside #bots, `jobs`, `snap` and `status` say to use
-      #bots.
-- [ ] `snap` in a channel the bot is not in says to invite it.
+      lists their last prints in the window. Outside #bots, `jobs` and `status`
+      say to use #bots.
+- [ ] With the bot removed from #bots, posting a status there says to invite it.
+- [ ] `snap` says there is no such command, and neither `help` nor the menu lists it.
 
 ### The menu
 
 - [ ] `/prusaconnect` alone, as a member outside #bots. A window lists the account and
       bot commands, no printer or admin commands, and says the printer ones are in #bots.
-- [ ] The same in #bots lists `status`, `jobs` and `snap` too. Picking `status` turns the
+- [ ] The same in #bots lists `status` and `jobs` too. Picking `status` turns the
       window into the printer picker.
 - [ ] As a linked admin, "Admin commands…" opens the admin page. `lookup`, then a person
       picked (or a username typed), shows the record in the window.

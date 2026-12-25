@@ -401,9 +401,8 @@ linked admin the server confirms (0.6.0).
 | `whoami` (also `refresh`) | anyone | ephemeral: the account, its state, whether you qualify (and why not), and each authorization a printer rule names. It reads the member page again, and records an authorization the page now lists (0.14.0) |
 | `signup` | qualifies | a modal: "creating your account…", then the username and password, once. A person whose account lapsed gets it turned back on instead, with their old password |
 | `password` | qualifies, has a member account, not suspended | a modal with the new password. It warns that every session and app pairing ended. It also turns back on an account that was off because membership had lapsed |
-| `status` | members | a window with a box for each printer and its state (checkboxes up to 10, a menu that picks several past that). The ticked printers' status replaces the list in the window, or, with "Post the answer in #bots" ticked, is posted there (0.7.0). Each printer is a card since 0.17.2: a dot, its name and state, then a line for each detail. A print's says whose it is, as its start post does but by display name and never as a mention (0.17.3). Typed `status <printer>` and `--here` still answer at once |
+| `status` | members | a window with a box for each printer and its state (checkboxes up to 10, a menu that picks several past that). The ticked printers' status replaces the list in the window, or, with "Post the answer in #bots" ticked, is posted there (0.7.0). That box starts ticked (0.18.1). Each printer is a card since 0.17.2: a dot, its name and state, then a line for each detail. A print's says whose it is, as its start post does but by display name and never as a mention (0.17.3). A status posted in #bots is followed there by a fresh still from each ticked printer that has a camera, and the window says which could not be had (0.18.0). That replaced `snap`, which posted the pictures alone (0.8.0 to 0.17.3). Typed `status <printer>` and `--here` still answer at once |
 | `jobs` | members | a window with a box for each printer, even one alone; the ticked printers' last 10 prints replace the list in the window (0.9.0). Typed `jobs <printer>` still answers at once |
-| `snap` (also `snapshot`, `cam`, `camera`) | members, in #bots | a window with a box for each printer that has a camera. Each ticked one's fresh still is posted in #bots, and the window says how each went (0.8.0). It opens even with one camera (0.8.1). Typed `snap <printer>` still posts at once. Elsewhere: "use this in #bots" |
 | `link` / `link <code>` | anyone with a Connect account | proves which Connect account is yours (see "Linking") |
 | `suspend <@user\|username> [reason]` | admins | confirm, then suspend. With no argument, it lists the suspensions |
 | `unsuspend <@user\|username>` | admins | confirm, then lift |
@@ -544,7 +543,7 @@ as cancelled, and then a second one with none.
   server never sees. A stick with a file of the same name in the same folder as a recent
   upload is taken for that upload.
 
-**Until phase 2 checks membership,** `status`, `jobs` and `snap` answer only when typed in
+**Until phase 2 checks membership,** `status` and `jobs` answer only when typed in
 #bots. Only members can see that channel.
 
 ### Rebuild (D6)
@@ -1192,8 +1191,10 @@ as an optional override.
 - The `cameras` setting maps a printer to its Pi's still address, such as
   `{"<printer id>": "http://<Pi LAN address>:8555/v1/cameras/cam0/still"}`. That Pi
   is then asked first, and the server is asked if it fails.
-- `snap` asks with `wait=10&max_age=30`, so it gets a fresh picture, and a print's end
-  asks with `max_age=60`.
+- A status posted in #bots asks with `wait=10&max_age=30`, so it gets a fresh picture,
+  and a print's end asks with `max_age=60`. The printers' cameras are asked all at once,
+  and 20 s bounds taking and posting them all (0.18.0), inside the 25 s an answer may
+  take.
 - **The guard is applied when the connection is made,** in `net.Dialer.Control`:
   private addresses only, never `100.64.0.0/10` or `fd7a:115c:a1e0::/48`, no redirects,
   at most 8 MiB, and a 15 s timeout.
@@ -1422,7 +1423,7 @@ The user commits at each milestone after reviewing it.
 |---|---|---|
 | — | this design | the user has reviewed `docs/design.md` |
 | 0 | Done already: the Pi on beta.2, the `slackbot` account, the bearer-session check, and Go 1.26.11. Still to do: `core.modules_local` on the Pi (one restart), and the Slack app, which the user creates from its manifest. Then: Go module, skeleton, settings, idle-until-configured, Socket Mode, `help`, `bot`, `/status`, `make release`, `deploy.sh push` | the module is ready on the Pi and answers `bot`, and a server restart brings it back. Memory is measured. Checked: `access.check` on auth, the Slack facts, an Extensions-page downgrade |
-| 1 | Status: the reducer, rebuild, every signal, threads, stills; `status`, `jobs`, `snap` | a real print posts its start and end with a still, and a server restart mid-print posts nothing twice |
+| 1 | Status: the reducer, rebuild, every signal, threads, stills; `status`, `jobs` and `snap` (gone since 0.18.0) | a real print posts its start and end with a still, and a server restart mid-print posts nothing twice |
 | 2 | Accounts: `internal/verify` (denhac), `internal/accounts`, the writer and journal, `signup`, `password`, `whoami`, `link`, `suspend`/`unsuspend` | a real member signs up and resets, and a non-member is refused with the reason. A suspended member stays refused while denhac says ACTIVE. A crash in each operation recovers. No password in history or the logs |
 | 3 | The sweep: lapsing with two checks, deleting after 90 days, the limits, drift, changes made by hand | a former member's account turns `viewer` after two sweeps and is deleted after `delete_after` (tested with a short value). A broken page turns off at most 5 accounts |
 | Later | Print control for members. Approving waiting printers. A watcher outside the Pi | each is its own design note |

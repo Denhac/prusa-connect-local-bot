@@ -63,7 +63,7 @@ func TestTheMenuShowsWhatThePersonMayRun(t *testing.T) {
 		t.Errorf("the menu is %+v", elsewhere)
 	}
 
-	if got := values(openMenu(t, b, "U1", bots)); len(got) != 9 || got[0] != "status" || slices.Contains(got, menuAdmins) {
+	if got := values(openMenu(t, b, "U1", bots)); len(got) != 8 || got[0] != "status" || slices.Contains(got, menuAdmins) {
 		t.Errorf("a member in #bots sees %v", got)
 	}
 

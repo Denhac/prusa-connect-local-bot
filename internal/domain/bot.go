@@ -29,7 +29,7 @@ type handler func(ctx context.Context, r Request, args []string, ui UI) Message
 type BotConfig struct {
 	Fleet  Fleet
 	Stills Stills
-	// Chat posts into the channel, for snap and status --here. Nil before
+	// Chat posts into the channel, for a status people share. Nil before
 	// Slack is set up.
 	Chat   Chat
 	Health func() Health
@@ -63,6 +63,7 @@ func NewBot(cfg BotConfig) *Bot {
 
 // The time limits of the commands that read the fleet or a camera.
 const (
+	// stillTimeout bounds the pictures of one answer, taken and posted.
 	stillTimeout = 20 * time.Second
 	jobsSince    = 30 * 24 * time.Hour
 	jobsShown    = 10
@@ -83,7 +84,6 @@ func (b *Bot) handlers() map[string]handler {
 		}),
 		"status": b.status,
 		"jobs":   b.jobs,
-		"snap":   b.snap,
 		"signup": b.accounts(func(ctx context.Context, a *AccountsService, r Request, _ []string, ui UI) Message {
 			a.Signup(ctx, r, ui)
 
@@ -152,10 +152,6 @@ func (b *Bot) Interact(ctx context.Context, it Interaction, ui UI) {
 		return
 	case statusPick:
 		b.statusPicked(ctx, it, ui)
-
-		return
-	case snapPick:
-		b.snapPicked(ctx, it, ui)
 
 		return
 	case jobsPick:
@@ -320,7 +316,7 @@ func (b *Bot) status(ctx context.Context, r Request, args []string, ui UI) Messa
 		return say("The bot could not post in the channel.")
 	}
 
-	return say("Posted.")
+	return say(append([]string{"Posted."}, b.postStills(ctx, r.Channel, b.withCamera(printers))...)...)
 }
 
 // statusOf is the answer for some printers.
@@ -334,9 +330,9 @@ func (b *Bot) statusOf(ctx context.Context, printers []Printer) Message {
 	return msg
 }
 
-// statusPicker opens the window with a box to tick for each printer. It
-// answers false when no window can be opened, and status then answers for
-// every printer instead.
+// statusPicker opens the window with a box to tick for each printer, and one
+// to post the answer, which starts ticked. It answers false when no window can
+// be opened, and status then answers for every printer instead.
 func (b *Bot) statusPicker(ctx context.Context, r Request, ui UI) (Message, bool) {
 	id, err := ui.OpenModal(ctx, Modal{Title: "Printer status", Lines: []string{"Reading the printers…"}})
 	if err != nil {
@@ -364,9 +360,14 @@ func (b *Bot) statusPicker(ctx context.Context, r Request, ui UI) (Message, bool
 
 	inputs := []Input{{ID: "printers", Label: "Printers", Choices: choices}}
 	if b.cfg.Chat != nil {
+		label := "Post the answer in #bots for everyone"
+		if len(b.withCamera(printers)) > 0 {
+			label += ", with camera pictures"
+		}
+
 		inputs = append(inputs, Input{
 			ID: "post", Label: "Share", Optional: true,
-			Choices: []Choice{{Value: "post", Label: "Post the answer in #bots for everyone"}},
+			Choices: []Choice{{Value: "post", Label: label, Ticked: true}},
 		})
 	}
 
@@ -380,7 +381,7 @@ func (b *Bot) statusPicker(ctx context.Context, r Request, ui UI) (Message, bool
 }
 
 // statusPicked answers the window: the ticked printers' status, in the window
-// or posted in #bots.
+// or posted in #bots with a picture from each one's camera.
 func (b *Bot) statusPicked(ctx context.Context, it Interaction, ui UI) {
 	answer := func(lines ...string) {
 		m := Modal{Title: "Printer status", Lines: lines}
@@ -439,7 +440,18 @@ func (b *Bot) statusPicked(ctx context.Context, it Interaction, ui UI) {
 		return
 	}
 
-	answer("Posted in #bots.")
+	withCamera := b.withCamera(printers)
+	if len(withCamera) == 0 {
+		answer("Posted in #bots.")
+
+		return
+	}
+
+	// The pictures take a while, and the status is there already. Only the
+	// window says so: the last answer is enough for someone who closed it.
+	_ = ui.UpdateModal(ctx, it.ModalID, Modal{Title: "Printer status", Lines: []string{"Posted in #bots. Adding the camera pictures…"}})
+
+	answer(append([]string{"Posted in #bots."}, b.postStills(ctx, it.Meta, withCamera)...)...)
 }
 
 // statusCard is one printer: its state, then a line each for a lock, its
@@ -644,135 +656,62 @@ func (b *Bot) jobsOf(ctx context.Context, printers []Printer) Message {
 	return msg
 }
 
-// snapPick is the callback of the window that picks cameras for snap.
-const snapPick = "snap-pick"
-
-// snap posts a camera picture in the channel. Alone, it opens a window to
-// tick the printers whose cameras to post, even when there is only one. A
-// printer's name still posts at once.
-func (b *Bot) snap(ctx context.Context, r Request, args []string, ui UI) Message {
-	if b.cfg.Stills == nil || b.cfg.Chat == nil {
-		return say("No cameras are set up.")
+// withCamera is those of some printers that have a camera.
+func (b *Bot) withCamera(printers []Printer) []Printer {
+	if b.cfg.Stills == nil {
+		return nil
 	}
 
-	printers, err := b.printers(ctx)
-	if err != nil {
-		return say("The bot cannot read the printers right now. Try again in a moment.")
-	}
-
-	var withCamera []Printer
+	var with []Printer
 
 	for _, p := range printers {
 		if b.cfg.Stills.Has(p.ID) {
-			withCamera = append(withCamera, p)
+			with = append(with, p)
 		}
 	}
 
-	var p Printer
-
-	switch {
-	case len(args) > 0:
-		found, refusal, ok := pick(printers, strings.Join(args, " "))
-		if !ok {
-			return refusal
-		}
-
-		p = found
-	case len(withCamera) == 0:
-		return say("No cameras are set up.")
-	case b.snapPicker(ctx, r, ui, withCamera):
-		return Message{}
-	case len(withCamera) == 1:
-		p = withCamera[0] // no window could be opened
-	default:
-		names := make([]string, 0, len(withCamera))
-		for _, c := range withCamera {
-			names = append(names, c.Label())
-		}
-
-		return say("Which printer? These have a camera: " + strings.Join(names, ", ") + ".")
-	}
-
-	if failed := b.postStill(ctx, r.Channel, p); failed != "" {
-		return say(failed)
-	}
-
-	return say("Posted.")
+	return with
 }
 
-// snapPicker opens the window with a box for each printer with a camera. It
-// answers false when no window can be opened.
-func (b *Bot) snapPicker(ctx context.Context, r Request, ui UI, withCamera []Printer) bool {
-	choices := make([]Choice, 0, len(withCamera))
-	for _, p := range withCamera {
-		choices = append(choices, Choice{Value: p.ID, Label: p.Label(), Detail: printerState(p)})
-	}
-
-	_, err := ui.OpenModal(ctx, Modal{
-		Title:    "Camera pictures",
-		Lines:    []string{"Choose the printers whose camera pictures to post in #bots."},
-		Inputs:   []Input{{ID: "printers", Label: "Printers", Choices: choices}},
-		Callback: snapPick, Submit: "Post", Meta: r.Channel,
-	})
-
-	return err == nil
-}
-
-// snapPicked posts a picture from each ticked printer's camera in #bots, and
-// says in the window how each went.
-func (b *Bot) snapPicked(ctx context.Context, it Interaction, ui UI) {
-	answer := func(lines ...string) {
-		m := Modal{Title: "Camera pictures", Lines: lines}
-		show(ctx, ui, it.ModalID, m, plainOf(m))
-	}
-
-	switch {
-	case b.cfg.Stills == nil || b.cfg.Chat == nil:
-		answer("No cameras are set up.")
-
-		return
-	case it.Meta == "" || it.Meta != b.cfg.StatusChannel:
-		answer("The bot posts camera pictures only in #bots.")
-
-		return
-	}
-
-	printers, err := b.printers(ctx)
-	if err != nil {
-		answer("The bot cannot read the printers right now. Try again in a moment.")
-
-		return
-	}
-
-	var lines []string
-
-	for _, p := range printers {
-		if !slices.Contains(it.Picked["printers"], p.ID) {
-			continue
-		}
-
-		if failed := b.postStill(ctx, it.Meta, p); failed != "" {
-			lines = append(lines, failed)
-		} else {
-			lines = append(lines, p.Label()+": posted in #bots.")
-		}
-	}
-
-	if len(lines) == 0 {
-		lines = []string{"Those printers are gone. Run " + SlashCommand + " snap again."}
-	}
-
-	answer(lines...)
-}
-
-// postStill takes a picture from a printer's camera and posts it in the
-// channel. It answers what went wrong, in words, or nothing.
-func (b *Bot) postStill(ctx context.Context, channel string, p Printer) string {
+// postStills posts a picture from each printer's camera in the channel, in
+// the printers' order, and answers a line for each one it could not post. The
+// cameras are asked all at once, because one can take 10 s over a fresh
+// picture, and stillTimeout bounds them all together.
+func (b *Bot) postStills(ctx context.Context, channel string, printers []Printer) []string {
 	ctx, cancel := context.WithTimeout(ctx, stillTimeout)
 	defer cancel()
 
-	jpeg, err := b.cfg.Stills.Still(ctx, p.ID, true)
+	type still struct {
+		jpeg []byte
+		err  error
+	}
 
+	taken := make([]chan still, len(printers))
+
+	for i, p := range printers {
+		taken[i] = make(chan still, 1)
+
+		go func() {
+			jpeg, err := b.cfg.Stills.Still(ctx, p.ID, true)
+			taken[i] <- still{jpeg, err}
+		}()
+	}
+
+	var failed []string
+
+	for i, p := range printers {
+		s := <-taken[i]
+		if line := b.postStill(ctx, channel, p, s.jpeg, s.err); line != "" {
+			failed = append(failed, line)
+		}
+	}
+
+	return failed
+}
+
+// postStill posts one printer's picture, or the error its camera gave. It
+// answers what went wrong, in words, or nothing.
+func (b *Bot) postStill(ctx context.Context, channel string, p Printer, jpeg []byte, err error) string {
 	switch {
 	case errors.Is(err, ErrNoCamera):
 		return p.Label() + " has no camera set up."
@@ -789,11 +728,6 @@ func (b *Bot) postStill(ctx context.Context, channel string, p Printer) string {
 	title := p.Label() + " at " + clock(b.cfg.Now(), b.cfg.Now())
 	if err := b.cfg.Chat.Upload(ctx, channel, "", jpeg, title); err != nil {
 		b.cfg.Log.Warn("could not post a still", "printer", p.ID, "bytes", len(jpeg), "error", err)
-
-		if errors.Is(err, ErrNotInChannel) {
-			return "The bot is not in this channel, so it cannot post the picture. " +
-				"Invite it with /invite and the bot's name, then try again."
-		}
 
 		return "The bot could not post the picture of " + p.Label() + "."
 	}

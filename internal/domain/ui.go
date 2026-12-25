@@ -72,6 +72,8 @@ type Choice struct {
 	Value  string
 	Label  string
 	Detail string
+	// Ticked starts the box ticked. A field with One does not take it.
+	Ticked bool
 }
 
 // Interaction is a click on a button or the submit of a window.

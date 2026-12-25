@@ -191,13 +191,20 @@ func inputElement(in domain.Input) slack.BlockElement {
 
 	options := make([]*slack.OptionBlockObject, 0, len(choices))
 
+	var ticked []*slack.OptionBlockObject
+
 	for _, c := range choices {
 		var detail *slack.TextBlockObject
 		if c.Detail != "" && len(in.Choices) <= maxCheckboxes {
 			detail = plain(cut(c.Detail, maxOptionText))
 		}
 
-		options = append(options, slack.NewOptionBlockObject(c.Value, plain(cut(c.Label, maxOptionText)), detail))
+		option := slack.NewOptionBlockObject(c.Value, plain(cut(c.Label, maxOptionText)), detail)
+		options = append(options, option)
+
+		if c.Ticked {
+			ticked = append(ticked, option)
+		}
 	}
 
 	switch {
@@ -206,10 +213,16 @@ func inputElement(in domain.Input) slack.BlockElement {
 	case in.One:
 		return slack.NewOptionsSelectBlockElement(slack.OptTypeStatic, plain("Pick one"), in.ID, options...)
 	case len(in.Choices) <= maxCheckboxes:
-		return slack.NewCheckboxGroupsBlockElement(in.ID, options...)
+		boxes := slack.NewCheckboxGroupsBlockElement(in.ID, options...)
+		boxes.InitialOptions = ticked
+
+		return boxes
 	}
 
-	return slack.NewOptionsMultiSelectBlockElement(slack.MultiOptTypeStatic, plain("Pick one or more"), in.ID, options...)
+	menu := slack.NewOptionsMultiSelectBlockElement(slack.MultiOptTypeStatic, plain("Pick one or more"), in.ID, options...)
+	menu.InitialOptions = ticked
+
+	return menu
 }
 
 func cut(text string, most int) string {

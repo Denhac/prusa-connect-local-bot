@@ -121,7 +121,7 @@ The contract is the sister project's `docs/api.md`, v1.
 
 | what | details |
 |---|---|
-| `GET /v1/cameras/{id}/still` | `wait=10&max_age=30` for `snap`, `max_age=60` for a status message's still. `200` with `Content-Type: image/jpeg`; `503` is live view on (the bot says so); anything else is a failure |
+| `GET /v1/cameras/{id}/still` | `wait=10&max_age=30` for a status posted in #bots, `max_age=60` for a status message's still. `200` with `Content-Type: image/jpeg`; `503` is live view on (the bot says so); anything else is a failure |
 | Addresses | from the `cameras` setting. Private, loopback and link-local addresses only, checked when the connection is made, never Tailscale's `100.64.0.0/10` or `fd7a:115c:a1e0::/48`. No redirects, at most 8 MiB, 15 s |
 | Egress | the Pi hosts cannot be named in `module.yaml`: its `egress` grammar takes a host or a `string`/`url` option, and `cameras` is an object. Egress is not enforced at run time |
 

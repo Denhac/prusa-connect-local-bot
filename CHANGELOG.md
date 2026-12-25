@@ -4,6 +4,23 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.18.1 - 2026-12-25
+
+- The box in the `status` window that posts the answer in #bots starts ticked. Untick it
+  to see the status in the window alone.
+
+## 0.18.0 - 2026-12-25
+
+- **A status posted in #bots brings the camera pictures with it.** After the status, the
+  bot posts a fresh picture from each of the chosen printers that has a camera. The
+  window says which pictures it could not get. A status shown only in the window posts
+  nothing, as before. `status --here` does the same.
+- **`snap` is gone**, and `snapshot`, `cam` and `camera` with it: `status` does its work.
+  The menu, `help` and the box to tick in the `status` window say that the pictures come
+  along.
+- The cameras are asked for their pictures all at once instead of one after the other,
+  so a slow camera holds up the rest less.
+
 ## 0.17.3 - 2026-12-24
 
 - **`status` says whose print it is**, in the words of the start post ("Started by",
