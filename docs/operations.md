@@ -217,7 +217,7 @@ printer's name can be typed in part, such as `lock mk4s blue nozzle swap`.
 
 **What members see.** The printer leaves their printer list in the web app, camera
 included, and they can send it nothing: no print, from the web app, a slicer or an app
-token. In #bots, `status` shows it as "locked for admins". Admins see and use it as
+token. In #bots, `status` shows it as "Locked for admins". Admins see and use it as
 before.
 
 **What a lock does not do.**
@@ -254,9 +254,9 @@ printer, how many members hold its authorization, how many accounts are blocked,
 
 **What members see.** A member without the authorization loses that printer from their
 printer list in the web app, camera included, and can send it nothing, as with a
-lock. In #bots, `status` shows it as "needs Multi Tool 3D Printer User", and `whoami`
-tells them which printers they cannot use and to run `refresh` once denhac gives them
-the authorization. Members who hold it, and admins, use the printer as before.
+lock. `status` in #bots does not mark it. `whoami` tells them which printers they
+cannot use and to run `refresh` once denhac gives them the authorization. Members who
+hold it, and admins, use the printer as before.
 
 **When it starts.** After you save the setting the module restarts, and within a few
 minutes the sweep reads every member's page for the new authorization. Only then are
@@ -435,7 +435,7 @@ Both settings take effect when saved; the module restarts on its own. Run
 | `bot`: the sweep says "no member who held … has it on their page now" | the breaker kept a full sweep from taking an authorization from everyone at once | look at a member page by hand. If denhac renamed the authorization, change it in `printer_authorizations` |
 | A print started at the printer's screen names nobody in #bots | the file came from a USB stick or straight to the printer's PrusaLink, it was sent over 24 hours ago, or the module or the server restarted since | nothing. If the log says "could not tell who sent a file" at the time it was sent, the reason is on that line |
 | The log says "the instruction the server names did not start this print" | a print told to start through the server never began, and its instruction turned up on a later one | nothing: the bot leaves out "Started by" for it |
-| A member says a printer is gone from their list | the printer is locked, or a rule says it needs an authorization they do not hold | `status` in #bots says which. A member just given the authorization runs `/prusaconnect refresh` |
+| A member says a printer is gone from their list | the printer is locked, or a rule says it needs an authorization they do not hold | `status` in #bots says when it is locked, and their `whoami` when it needs an authorization. A member just given the authorization runs `/prusaconnect refresh` |
 | A member who holds the authorization is still blocked | their page has not been read since denhac gave it, or an admin let them through by hand during a lock that is still on | they run `refresh`; `lookup` shows whether the bot records the authorization |
 | `bot`: a printer authorization says "applied once the sweep has read every member's page" for longer than a few minutes | the sweep is waiting on denhac, or its account list could not be read | wait for the next look; the log's `sweep` lines say why |
 | `bot`: a printer authorization says "not on the server yet" for a printer that is there | the name in `printer_authorizations` is not the printer's name on the server | use the printer's name exactly as `status` shows it, or its id |

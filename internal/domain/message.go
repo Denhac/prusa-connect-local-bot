@@ -18,6 +18,8 @@ type Message struct {
 	Lines []string
 	// Fields are label and value pairs, drawn as a grid.
 	Fields []Field
+	// Cards are things with a state, such as printers, one under the other.
+	Cards []Card
 	// Footer is small text at the end, if any.
 	Footer string
 	// Link is an address drawn as a link after the lines, if any.
@@ -71,6 +73,15 @@ type Button struct {
 type Field struct {
 	Label string
 	Value string
+}
+
+// Card is one thing and how it is doing: an icon, its name and its state on
+// one line, and its details under it.
+type Card struct {
+	Icon  string
+	Title string
+	State string
+	Lines []string
 }
 
 // Plain is the message as one line of text, for notifications and for

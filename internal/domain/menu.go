@@ -238,12 +238,12 @@ func modalOf(m Message) Modal {
 	}
 
 	return Modal{
-		Title: title, Lines: m.Lines, Fields: m.Fields, Link: m.Link,
+		Title: title, Lines: m.Lines, Fields: m.Fields, Cards: m.Cards, Link: m.Link,
 		Buttons: m.Buttons, Groups: m.Groups, Footer: m.Footer,
 	}
 }
 
 // empty is a message with nothing to show.
 func (m Message) empty() bool {
-	return len(m.Lines) == 0 && len(m.Fields) == 0 && m.Title == "" && len(m.Groups) == 0 && m.Link == ""
+	return len(m.Lines) == 0 && len(m.Fields) == 0 && len(m.Cards) == 0 && m.Title == "" && len(m.Groups) == 0 && m.Link == ""
 }

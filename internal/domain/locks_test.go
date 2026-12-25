@@ -170,7 +170,7 @@ func TestLockAndUnlock(t *testing.T) {
 		t.Errorf("#bots was told %+v", lw.chat.posts)
 	}
 
-	if status := text(lw.bot.statusOf(context.Background(), []Printer{{ID: blue, Name: "MK4S Blue", Connected: true, State: "PRINTING"}})); !strings.Contains(status, "locked for admins: intro class") {
+	if status := text(lw.bot.statusOf(context.Background(), []Printer{{ID: blue, Name: "MK4S Blue", Connected: true, State: "PRINTING"}})); !strings.Contains(status, "Locked for admins: intro class") {
 		t.Errorf("status said %q", status)
 	}
 

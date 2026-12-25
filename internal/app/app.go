@@ -44,7 +44,7 @@ import (
 // version is the manifest's version: manifest_test.go holds them together.
 const (
 	Name    = "slack-bot"
-	Version = extension.Version("0.17.1")
+	Version = extension.Version("0.17.3")
 )
 
 // Namespace is where the server mounts the module's routes: the module path
@@ -277,13 +277,6 @@ func (m *module) configure(ctx context.Context, sent settings.Sent, grants wirer
 		return err
 	}
 
-	bot := domain.NewBot(domain.BotConfig{
-		Fleet: m.fleet, Stills: stills, Chat: poster, Health: m.health, Now: m.now,
-		StatusChannel: values.StatusChannel, Accounts: accounts,
-		Log: m.log.With("component", "bot"),
-	})
-	runner := slackbot.New(slackConfig, bot, m.log, m.now)
-
 	m.notify, m.notifyOff = m.newNotify(values, state, saved, stateFail, poster, stills)
 	if m.notify != nil && !values.AdminPassword.Empty() {
 		// Who started a print or sent a file is audit, which the server tells
@@ -295,6 +288,17 @@ func (m *module) configure(ctx context.Context, sent settings.Sent, grants wirer
 		})
 	}
 	m.accounts = accounts
+
+	botConfig := domain.BotConfig{
+		Fleet: m.fleet, Stills: stills, Chat: poster, Health: m.health, Now: m.now,
+		StatusChannel: values.StatusChannel, Directory: profiles, Accounts: accounts,
+		Log: m.log.With("component", "bot"),
+	}
+	if m.notify != nil {
+		botConfig.Byline = m.notify.Byline
+	}
+
+	runner := slackbot.New(slackConfig, domain.NewBot(botConfig), m.log, m.now)
 
 	// The connections outlive this call and end when the module stops.
 	background, cancel := context.WithCancel(context.WithoutCancel(ctx))

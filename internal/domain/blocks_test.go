@@ -61,7 +61,7 @@ func TestARuleBlocksTheOthers(t *testing.T) {
 	}
 
 	status := text(lw.bot.statusOf(ctx, []Printer{{ID: xl, Name: "XL", Connected: true, State: "IDLE"}}))
-	if !strings.Contains(status, "needs "+multi) {
+	if strings.Contains(status, multi) { // whoami says who may use it
 		t.Errorf("status said %q", status)
 	}
 
@@ -342,8 +342,8 @@ func TestARuleNotYetEnforcedFreezesItsBlocks(t *testing.T) {
 				lw.blocks.withdraws-withdraws, lw.blocks.writes-writes)
 		}
 
-		if got := text(lw.run("UADMIN", "status")); strings.Contains(got, "needs") {
-			t.Errorf("status marks a rule that waits: %q", got)
+		if need := lw.svc.NeedsOf(xl); need != "" {
+			t.Errorf("XL needs %q while its rule waits", need)
 		}
 
 		// The pages list the new name; the forced full pass knows the holders.

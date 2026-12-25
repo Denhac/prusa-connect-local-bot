@@ -24,6 +24,7 @@ type Modal struct {
 	Title  string
 	Lines  []string
 	Fields []Field
+	Cards  []Card
 	// Link is an address drawn as a link after the fields, if any.
 	Link string
 	// Groups, Buttons and Footer are drawn as a message's are. A click on a

@@ -374,6 +374,15 @@ func TestTheLoopNamesWhoStartedAPrint(t *testing.T) {
 	if got := chat.String(); got != want {
 		t.Errorf("posted\n%s\nwant\n%s", got, want)
 	}
+
+	// The status command reads the same names.
+	if by, ok := l.Byline("j1"); !ok || by.Text != "Started by" || by.Who.Name != "example" {
+		t.Errorf("j1 names %+v, %v", by, ok)
+	}
+
+	if by, ok := l.Byline("j3"); ok {
+		t.Errorf("a print of nobody names %+v", by)
+	}
 }
 
 // TestTheLoopNamesWhoSentAFile is a print backed out of at the printer and

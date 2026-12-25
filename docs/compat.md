@@ -110,7 +110,7 @@ Library: `github.com/slack-go/slack v0.36.0` (`socketmode` included).
 | `conversations.open` (`im:write`) | the DM carrying the link address |
 | Slash command escaping | `should_escape: true`: a mention arrives as `<@U…|name>` |
 | `response_url` | the answer to a command, as `{"response_type":"ephemeral", "text", "blocks"}` |
-| Block Kit | `header`, `section` (plain_text text, mrkdwn fields, at most 10 a section) and `context` |
+| Block Kit | `header`, `section` (plain_text text, mrkdwn fields, at most 10 a section), `context`, and `rich_text` for the printers in `status` (0.17.2) |
 | `chat.postMessage` (`chat:write`) | status messages, and replies with `thread_ts`. About one a second per channel; a `429` is waited out once, as its `Retry-After` says |
 | `chat.update` | the start message, rewritten with the outcome when the print ends |
 | `files.getUploadURLExternal`, `files.completeUploadExternal` (`files:write`) | camera stills, through slack-go's `UploadFileContext`, into a thread or the channel |

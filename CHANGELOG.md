@@ -4,6 +4,28 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.17.3 - 2026-12-24
+
+- **`status` says whose print it is**, in the words of the start post ("Started by",
+  "Print requested by" or "Uploaded by"). It gives the person's Slack display name and
+  does not mention them, so nobody is notified. A print whose person the bot does not
+  know has no such line.
+
+## 0.17.2 - 2026-12-24
+
+- **`status` is easier to read**, in the window and in #bots. Each printer has the full
+  width to itself instead of a cell in a two-column grid: a dot, its name and its state,
+  then the file and a progress bar with the time left, each on a line of its own.
+  - Green is free, blue is working, yellow waits for a person (paused, asking something,
+    or finished with the print still on the bed), red is an error, and white is offline.
+  - A file's name is shown without its extension and without what PrusaSlicer puts at its
+    end (nozzle, layer height, material, printer, time), and a very long one is
+    shortened. Posts and `jobs` still give the full name.
+  - A printer that needs another authorization is no longer marked as such in `status`.
+    `whoami` still says which printers a member cannot use, and why.
+  - Temperatures show only when a heater is on or still at 50 °C or more. A heater at its
+    target shows one number, and one on its way "180 → 215 °C".
+
 ## 0.17.1 - 2026-12-24
 
 - **The new username and password can be copied on a phone.** Slack on an iPhone does not

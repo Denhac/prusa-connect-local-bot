@@ -128,7 +128,7 @@ func modalView(m domain.Modal) slack.ModalViewRequest {
 	}
 
 	blocks := Render(domain.Message{
-		Lines: m.Lines, Fields: m.Fields, Link: m.Link, Groups: m.Groups, Buttons: m.Buttons,
+		Lines: m.Lines, Fields: m.Fields, Cards: m.Cards, Link: m.Link, Groups: m.Groups, Buttons: m.Buttons,
 	})
 
 	for _, in := range m.Inputs {

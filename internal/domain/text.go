@@ -2,6 +2,8 @@ package domain
 
 import (
 	"fmt"
+	"math"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -77,6 +79,39 @@ func fileName(j Job) string {
 	return "a print"
 }
 
+// slicerTail is what PrusaSlicer puts after a model's name in a file's: the
+// nozzle, the layer height, the materials, the printer and the time, as in
+// bracket_0.4n_0.2mm_PLA_MK4S_1h5m.
+var slicerTail = regexp.MustCompile(`^(.+?)_[\d.]+n_[\d.]+mm_.+_(\d+[dhms])+$`)
+
+// maxGlanceName is about two lines on a phone.
+const maxGlanceName = 60
+
+// glanceName is a file's name for a glance: with no extension or slicer tail,
+// and with the middle left out of a very long one, since copies of a model
+// differ at the end.
+func glanceName(file string) string {
+	name := file
+
+	for _, ext := range []string{".bgcode", ".gcode"} {
+		if cut := len(name) - len(ext); cut > 0 && strings.EqualFold(name[cut:], ext) {
+			name = name[:cut]
+		}
+	}
+
+	if m := slicerTail.FindStringSubmatch(name); m != nil {
+		name = m[1]
+	}
+
+	if r := []rune(name); len(r) > maxGlanceName {
+		const end = 15
+
+		name = string(r[:maxGlanceName-end-1]) + "…" + string(r[len(r)-end:])
+	}
+
+	return name
+}
+
 // took is how long an ended print ran: the printer's own count when it gave
 // one, otherwise from start to end.
 func took(j Job) time.Duration {
@@ -91,14 +126,70 @@ func took(j Job) time.Duration {
 	return j.Ended.Sub(j.Started)
 }
 
-// temp reads a heater as "215/215 °C", or "25 °C" when it is off.
-func temp(t Temp) string {
-	if !t.Known {
-		return "?"
+// stateLook is a printer's state as a dot and in words. Green is free, blue
+// is working, and yellow waits for a person: a finished print is still on the
+// bed. A state the bot does not know keeps the machine's own word.
+func stateLook(p Printer) (icon, words string) {
+	if !p.Connected {
+		return "⚪", "Offline"
 	}
 
-	if t.Target > 0 {
-		return fmt.Sprintf("%.0f/%.0f °C", t.Now, t.Target)
+	switch p.State {
+	case "IDLE", "READY":
+		icon = "🟢"
+	case "PRINTING", "BUSY":
+		icon = "🔵"
+	case stateAttention:
+		return "🟡", "Needs attention"
+	case "PAUSED", "FINISHED", "STOPPED":
+		icon = "🟡"
+	case "ERROR":
+		icon = "🔴"
+	case "":
+		return "⚪", "Online"
+	default:
+		icon = "⚪"
+	}
+
+	return icon, capitalize(strings.ToLower(p.State))
+}
+
+// bar draws a percentage as ten blocks.
+func bar(percent float64) string {
+	const blocks = 10
+
+	full := min(max(int(percent/100*blocks+0.5), 0), blocks)
+
+	return strings.Repeat("█", full) + strings.Repeat("░", blocks-full)
+}
+
+// Heaters are said when they are on, or still hot enough to burn a hand.
+// Within atTarget degrees of its target, a heater is there.
+const (
+	stillHot = 50
+	atTarget = 3
+)
+
+// heaters are a printer's nozzle and bed, or nothing when both are cold.
+func heaters(p Printer) string {
+	var parts []string
+
+	for _, h := range []struct {
+		name string
+		temp Temp
+	}{{"Nozzle", p.Nozzle}, {"Bed", p.Bed}} {
+		if h.temp.Known && (h.temp.Target > 0 || h.temp.Now >= stillHot) {
+			parts = append(parts, h.name+" "+temp(h.temp))
+		}
+	}
+
+	return strings.Join(parts, " · ")
+}
+
+// temp reads a heater as "215 °C", or "180 → 215 °C" on its way to a target.
+func temp(t Temp) string {
+	if t.Target > 0 && math.Abs(t.Now-t.Target) > atTarget {
+		return fmt.Sprintf("%.0f → %.0f °C", t.Now, t.Target)
 	}
 
 	return fmt.Sprintf("%.0f °C", t.Now)

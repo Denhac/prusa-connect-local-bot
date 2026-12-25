@@ -319,6 +319,20 @@ func byline(who *Person, credit Credit) *Byline {
 	return &Byline{Text: text, Who: *who}
 }
 
+// Bylines are the people the prints name, by print id, as a copy that is safe
+// to read while the reducer goes on. A print that names nobody is left out.
+func (n *Notifier) Bylines() map[string]Byline {
+	out := map[string]Byline{}
+
+	for id, t := range n.st.Jobs {
+		if by := byline(t.By, t.Credit); by != nil {
+			out[id] = *by
+		}
+	}
+
+	return out
+}
+
 // settled closes a print. gap is a print that started and ended while the bot
 // was not reading.
 func (n *Notifier) settled(device string, j Job, gap bool) []Action {

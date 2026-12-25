@@ -401,7 +401,7 @@ linked admin the server confirms (0.6.0).
 | `whoami` (also `refresh`) | anyone | ephemeral: the account, its state, whether you qualify (and why not), and each authorization a printer rule names. It reads the member page again, and records an authorization the page now lists (0.14.0) |
 | `signup` | qualifies | a modal: "creating your account…", then the username and password, once. A person whose account lapsed gets it turned back on instead, with their old password |
 | `password` | qualifies, has a member account, not suspended | a modal with the new password. It warns that every session and app pairing ended. It also turns back on an account that was off because membership had lapsed |
-| `status` | members | a window with a box for each printer and its state (checkboxes up to 10, a menu that picks several past that). The ticked printers' status replaces the list in the window, or, with "Post the answer in #bots" ticked, is posted there (0.7.0). Typed `status <printer>` and `--here` still answer at once |
+| `status` | members | a window with a box for each printer and its state (checkboxes up to 10, a menu that picks several past that). The ticked printers' status replaces the list in the window, or, with "Post the answer in #bots" ticked, is posted there (0.7.0). Each printer is a card since 0.17.2: a dot, its name and state, then a line for each detail. A print's says whose it is, as its start post does but by display name and never as a mention (0.17.3). Typed `status <printer>` and `--here` still answer at once |
 | `jobs` | members | a window with a box for each printer, even one alone; the ticked printers' last 10 prints replace the list in the window (0.9.0). Typed `jobs <printer>` still answers at once |
 | `snap` (also `snapshot`, `cam`, `camera`) | members, in #bots | a window with a box for each printer that has a camera. Each ticked one's fresh still is posted in #bots, and the window says how each went (0.8.0). It opens even with one camera (0.8.1). Typed `snap <printer>` still posts at once. Elsewhere: "use this in #bots" |
 | `link` / `link <code>` | anyone with a Connect account | proves which Connect account is yours (see "Linking") |
@@ -878,7 +878,7 @@ command and at the click, like `suspend`. Then, under the writer's lock:
    which a printer that needs another authorization shares; the lock keeps its
    `allowed`.
 4. Post the lock in #bots ("Locked by" and the admin), so members know why the printer
-   left their list. `status` shows it as "locked for admins".
+   left their list. `status` shows it as "Locked for admins".
 
 `unlock` marks the record `lifting`, withdraws every block under `blocked` that no rule
 still wants, and drops the lock once that is done. A printer that needs another
@@ -1047,7 +1047,7 @@ authorization it needs:
   `bot` names them too. The server names a new printer "<model> <serial>" by default
   (`displayName` in `srv:internal/app/devicerender.go`), so a rule written ahead of a
   printer usually needs its name set to match.
-- `status` marks such a printer "needs Multi Tool 3D Printer User", `whoami` names the
+- `status` does not mark such a printer (it did until 0.17.2). `whoami` names the
   printers an authorization opens or keeps from the person, `bot` shows per rule the
   printer, the holders and the accounts blocked, and an unlock says, in its answer
   and in #bots, that members with the authorization can use the printer again.

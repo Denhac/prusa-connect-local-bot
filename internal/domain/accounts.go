@@ -254,7 +254,7 @@ func show(ctx context.Context, ui UI, id string, m Modal, plain Message) {
 	_ = ui.Respond(ctx, plain) // nothing else is left to tell the person
 }
 
-func plainOf(m Modal) Message { return Message{Lines: m.Lines, Fields: m.Fields} }
+func plainOf(m Modal) Message { return Message{Lines: m.Lines, Fields: m.Fields, Cards: m.Cards} }
 
 // changeIt asks a person to change a password the bot made.
 func (s *AccountsService) changeIt() string {

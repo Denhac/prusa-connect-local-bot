@@ -228,6 +228,11 @@ func TestModalView(t *testing.T) {
 		t.Errorf("the input went out as %s", encoded)
 	}
 
+	cards, _ := json.Marshal(modalView(domain.Modal{Cards: []domain.Card{{Icon: "🟢", Title: "XL", State: "Idle"}}}))
+	if !strings.Contains(string(cards), `"text":"XL","style":{"bold":true}`) {
+		t.Errorf("a window's card went out as %s", cards)
+	}
+
 	if bare := modalView(domain.Modal{Title: "Done", Lines: []string{"x"}}); bare.Submit != nil {
 		t.Error("a window with no callback has a submit button")
 	}

@@ -97,6 +97,8 @@ line says what to do, then what must happen.
 - [ ] `status` in #bots opens a window listing every printer with its state. Ticking
       two and pressing Show puts their status in the window. Ticking "Post the answer
       in #bots" too posts it in #bots instead.
+- [ ] `status` of a printer whose start post names somebody says the same with their
+      display name, and mentions nobody, in the window and posted in #bots.
 - [ ] `snap` in #bots opens a window of the printers with a camera. Ticking two and
       pressing Post posts a picture of each in #bots, and the window says how each went.
       `snapshot`, `cam` and `camera` do the same, and `help` lists them only on snap's
@@ -162,7 +164,7 @@ Use a test member account and a printer nobody is printing on.
       for each member account, none for an admin or `slackbot`.
 - [ ] Signed in as the member: the printer is gone from their list, and a print sent to
       it from PrusaSlicer is refused. An admin still sees and uses it.
-- [ ] In #bots, `status` shows it "locked for admins: testing".
+- [ ] In #bots, `status` shows it "Locked for admins: testing".
 - [ ] A new member's `signup` while it is locked: their account is blocked at once.
 - [ ] Lift one member's block by hand on the Printer tab. After 5 minutes it is still
       lifted, and the log has a `lock: an admin lifted a block` line.
@@ -192,8 +194,7 @@ a test member whose page does not (the other), and a printer nobody is printing 
       says "… accounts blocked". The Printer tab lists a block for the other member
       and for any operator made by hand, none for the holder, an admin or `slackbot`.
 - [ ] Signed in as the other member, the printer is gone from their list. As the
-      holder, it is there and takes a print. In #bots, `status` shows it "needs Multi
-      Tool 3D Printer User".
+      holder, it is there and takes a print.
 - [ ] `whoami` as the other member says they cannot use the printer and to run
       `refresh`. As the holder it says "yes, for MK4S Blue". `lookup` shows the
       holder's authorization "since …".

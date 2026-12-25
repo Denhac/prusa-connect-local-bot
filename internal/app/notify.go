@@ -68,6 +68,9 @@ type notifyLoop struct {
 
 	mu     sync.Mutex
 	status domain.NotifyStatus
+	// bylines are who the prints name, for the status command. The map is
+	// replaced, never written.
+	bylines map[string]domain.Byline
 
 	// saved is the last state written, without its times, and savedAt when.
 	saved   []byte
@@ -95,6 +98,28 @@ func (l *notifyLoop) Status() domain.NotifyStatus {
 	defer l.mu.Unlock()
 
 	return l.status
+}
+
+// Byline is who a print names, for the status command.
+func (l *notifyLoop) Byline(job string) (domain.Byline, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	by, ok := l.bylines[job]
+
+	return by, ok
+}
+
+// remember takes what the reducer knows into the state to save, and shares who
+// the prints name.
+func (l *notifyLoop) remember() {
+	l.state.Notify = l.reducer.State()
+	bylines := l.reducer.Bylines()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.bylines = bylines
 }
 
 func (l *notifyLoop) setStatus(change func(*domain.NotifyStatus)) {
@@ -489,7 +514,7 @@ func (l *notifyLoop) still(ctx context.Context, device string, thread store.Thre
 // save writes the state file when something that matters for posting
 // changed, or when only the times changed and flushEvery has passed.
 func (l *notifyLoop) save() {
-	l.state.Notify = l.reducer.State()
+	l.remember()
 
 	facts := l.facts()
 	if bytes.Equal(facts, l.saved) && l.now().Sub(l.savedAt) < flushEvery {
@@ -501,7 +526,7 @@ func (l *notifyLoop) save() {
 
 // flush writes the state file now, as the loop starts and stops.
 func (l *notifyLoop) flush() {
-	l.state.Notify = l.reducer.State()
+	l.remember()
 	l.write(l.facts())
 }
 

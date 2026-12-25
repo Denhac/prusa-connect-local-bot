@@ -107,6 +107,20 @@ func TestRenderEscapes(t *testing.T) {
 	}
 }
 
+// TestRenderCards draws printers one under the other. What a printer or a
+// person wrote stays text: rich_text reads no markup.
+func TestRenderCards(t *testing.T) {
+	golden(t, "status", domain.Message{
+		Title: "Printers",
+		Cards: []domain.Card{
+			{Icon: "🔵", Title: "MK4S-1", State: "Printing", Lines: []string{
+				"bracket_*v2*_<!channel>", "█████░░░░░ 45% · 1 h 10 min left", "Nozzle 215 °C · Bed 60 °C",
+			}},
+			{Icon: "🟢", Title: "XL", State: "Idle"},
+		},
+	})
+}
+
 func TestRenderManyFields(t *testing.T) {
 	fields := make([]domain.Field, 12)
 	for i := range fields {

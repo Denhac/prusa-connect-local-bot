@@ -20,7 +20,7 @@ const fieldsPerSection = 10
 // Lines and the footer are plain_text, so nothing in them is read as markup.
 // Field labels and group headings are bold, group items are code, and a
 // byline mentions a person, which needs mrkdwn; everything in mrkdwn is
-// escaped but that mention.
+// escaped but that mention. Cards are rich_text.
 func Render(m domain.Message) []slack.Block {
 	var blocks []slack.Block
 
@@ -42,6 +42,10 @@ func Render(m domain.Message) []slack.Block {
 		}
 
 		blocks = append(blocks, slack.NewSectionBlock(nil, fields, nil))
+	}
+
+	for _, c := range m.Cards {
+		blocks = append(blocks, card(c))
 	}
 
 	for _, g := range m.Groups {
@@ -88,6 +92,23 @@ func Render(m domain.Message) []slack.Block {
 	}
 
 	return blocks
+}
+
+// card draws one card across the full width: the icon, the name in bold and
+// the state, then each detail on a line of its own. It is rich_text, which
+// reads no markup in what it is given.
+func card(c domain.Card) slack.Block {
+	text := func(s string, style *slack.RichTextSectionTextStyle) slack.RichTextSectionElement {
+		return slack.NewRichTextSectionTextElement(s, style)
+	}
+
+	rest := " · " + c.State
+	if len(c.Lines) > 0 {
+		rest += "\n" + strings.Join(c.Lines, "\n")
+	}
+
+	return slack.NewRichTextBlock("", slack.NewRichTextSection(
+		text(c.Icon+" ", nil), text(c.Title, &slack.RichTextSectionTextStyle{Bold: true}), text(rest, nil)))
 }
 
 // userID is the shape of a Slack user id, the only thing drawn as a mention.

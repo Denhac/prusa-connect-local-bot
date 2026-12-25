@@ -161,6 +161,11 @@ func text(m Message) string {
 		parts = append(parts, f.Label+": "+f.Value)
 	}
 
+	for _, c := range m.Cards {
+		parts = append(parts, c.Icon+" "+c.Title+" · "+c.State)
+		parts = append(parts, c.Lines...)
+	}
+
 	return strings.Join(parts, "\n")
 }
 
@@ -312,16 +317,19 @@ func TestStatus(t *testing.T) {
 	newBot(fleet, nil, nil).Handle(context.Background(), Request{Channel: bots, Text: "status"}, ui)
 	got := ui.said[len(ui.said)-1]
 	want := "Printers\n" +
-		"Mini: offline\n" +
-		"MK4S-1: printing · 45% of bracket.bgcode, 1 h 10 min to go · nozzle 215/215 °C · bed 60/60 °C\n" +
-		"XL: idle · nozzle 25 °C · bed 24 °C"
+		"⚪ Mini · Offline\n" +
+		"🔵 MK4S-1 · Printing\n" +
+		"bracket\n" +
+		"█████░░░░░ 45% · 1 h 10 min left\n" +
+		"Nozzle 215 °C · Bed 60 °C\n" +
+		"🟢 XL · Idle"
 
 	if text(got) != want {
 		t.Errorf("status answered\n%s\nwant\n%s", text(got), want)
 	}
 
 	one := ask(newBot(fleet, nil, nil), Request{Channel: bots, Text: "status mk4"})
-	if len(one.Fields) != 1 || one.Fields[0].Label != "MK4S-1" {
+	if len(one.Cards) != 1 || one.Cards[0].Title != "MK4S-1" {
 		t.Errorf("status mk4 answered %s", text(one))
 	}
 
@@ -364,12 +372,12 @@ func TestStatusPicker(t *testing.T) {
 	}
 
 	shown := submit(map[string][]string{"printers": {"b", "c"}}, bots).last()
-	if len(shown.Fields) != 2 || shown.Fields[0].Value != "offline" || shown.Fields[1].Label != "XL" || len(chat.posts) != 0 {
+	if len(shown.Cards) != 2 || shown.Cards[0].State != "Offline" || shown.Cards[1].Title != "XL" || len(chat.posts) != 0 {
 		t.Errorf("the window shows %+v", shown)
 	}
 
 	posted := submit(map[string][]string{"printers": {"a"}, "post": {"post"}}, bots).last()
-	if !strings.Contains(strings.Join(posted.Lines, " "), "Posted in #bots") || len(chat.posts) != 1 || len(chat.posts[0].Fields) != 1 {
+	if !strings.Contains(strings.Join(posted.Lines, " "), "Posted in #bots") || len(chat.posts) != 1 || len(chat.posts[0].Cards) != 1 {
 		t.Errorf("posting showed %+v and posted %+v", posted, chat.posts)
 	}
 
@@ -381,6 +389,92 @@ func TestStatusPicker(t *testing.T) {
 	gone := submit(map[string][]string{"printers": {"zz"}}, bots).last()
 	if !strings.Contains(strings.Join(gone.Lines, " "), "gone") {
 		t.Errorf("a printer that went away: %+v", gone)
+	}
+}
+
+// TestStatusCards draws each state, and says of the heaters only what
+// somebody would want to know.
+func TestStatusCards(t *testing.T) {
+	cold := Temp{Now: 24, Known: true}
+
+	cases := map[string]struct {
+		p    Printer
+		want string
+	}{
+		"cold heaters":      {Printer{Connected: true, State: "IDLE", Nozzle: cold, Bed: cold}, "🟢 P · Idle"},
+		"no reading":        {Printer{Connected: true, State: "READY"}, "🟢 P · Ready"},
+		"heating":           {Printer{Connected: true, State: "BUSY", Nozzle: Temp{Now: 180, Target: 215, Known: true}, Bed: cold}, "🔵 P · Busy\nNozzle 180 → 215 °C"},
+		"at temperature":    {Printer{Connected: true, State: "PAUSED", Nozzle: Temp{Now: 213.4, Target: 215, Known: true}, Bed: cold}, "🟡 P · Paused\nNozzle 213 °C"},
+		"off and still hot": {Printer{Connected: true, State: "FINISHED", Nozzle: Temp{Now: 120, Known: true}, Bed: Temp{Now: 55, Known: true}}, "🟡 P · Finished\nNozzle 120 °C · Bed 55 °C"},
+		"a question":        {Printer{Connected: true, State: "ATTENTION", Dialog: &Dialog{Title: "Filament runout"}}, "🟡 P · Needs attention\nAsking: Filament runout"},
+		"an error":          {Printer{Connected: true, State: "ERROR"}, "🔴 P · Error"},
+		"no state":          {Printer{Connected: true}, "⚪ P · Online"},
+		"an unknown state":  {Printer{Connected: true, State: "MANIPULATING"}, "⚪ P · Manipulating"},
+		"offline":           {Printer{State: "PRINTING", Nozzle: Temp{Now: 215, Target: 215, Known: true}}, "⚪ P · Offline"},
+	}
+
+	for name, c := range cases {
+		c.p.Name = "P"
+
+		if got := text(Message{Cards: newBot(fakeFleet{}, nil, nil).statusOf(context.Background(), []Printer{c.p}).Cards}); got != "\n"+c.want {
+			t.Errorf("%s: drew %q, want %q", name, got, c.want)
+		}
+	}
+
+	for percent, want := range map[float64]string{-1: "░░░░░░░░░░", 4: "░░░░░░░░░░", 45: "█████░░░░░", 100: "██████████", 130: "██████████"} {
+		if got := bar(percent); got != want {
+			t.Errorf("%v%% drew %s, want %s", percent, got, want)
+		}
+	}
+}
+
+// TestStatusNamesWhosePrintItIs says what the start post says, with a name in
+// place of the mention.
+func TestStatusNamesWhosePrintItIs(t *testing.T) {
+	bot := newBot(fakeFleet{
+		printers: []Printer{{ID: "a", Name: "XL", Connected: true, State: "PRINTING"}},
+		current:  map[string]*Job{"a": {ID: "j1", File: "bracket.bgcode", Progress: 50}},
+	}, nil, nil)
+	bot.cfg.Directory = names{"U1": "Example Person"}
+
+	for name, c := range map[string]struct {
+		by   Byline
+		none bool
+		want string
+	}{
+		"a chat user":           {by: Byline{Text: "Started by", Who: Person{Chat: "U1", Name: "example.user"}}, want: "\nStarted by Example Person"},
+		"one Slack cannot name": {by: Byline{Text: "Uploaded by", Who: Person{Chat: "U9", Name: "other.user"}}, want: "\nUploaded by other.user"},
+		"an account alone":      {by: Byline{Text: "Started by", Who: Person{Name: "admin"}}, want: "\nStarted by admin"},
+		"no name at all":        {by: Byline{Text: "Started by", Who: Person{Chat: "U9"}}},
+		"nobody":                {none: true},
+	} {
+		bot.cfg.Byline = func(job string) (Byline, bool) { return c.by, job == "j1" && !c.none }
+
+		got := text(ask(bot, Request{Channel: bots, Text: "status XL"}))
+		if want := "Printers\n🔵 XL · Printing\nbracket\n█████░░░░░ 50%" + c.want; got != want {
+			t.Errorf("%s: status answered\n%s\nwant\n%s", name, got, want)
+		}
+
+		if strings.Contains(got, "U1") || strings.Contains(got, "U9") {
+			t.Errorf("%s: status shows a Slack id: %s", name, got)
+		}
+	}
+}
+
+func TestGlanceName(t *testing.T) {
+	for file, want := range map[string]string{
+		"enclosure-remix-by-someone(1)_1_0.4n_0.25mm_PETG,PETG_XLIS_14h50m.bgcode": "enclosure-remix-by-someone(1)_1",
+		"bracket_0.4n_0.2mm_PLA_MK4S_1d2h5m.GCODE":                                 "bracket",
+		"bracket_v2.bgcode":     "bracket_v2",
+		"vase_0.6n_draft.gcode": "vase_0.6n_draft",
+		".bgcode":               ".bgcode",
+		"a print":               "a print",
+		strings.Repeat("a", 60): strings.Repeat("a", 60),
+		strings.Repeat("a", 50) + strings.Repeat("é", 20) + "_1.bgcode": strings.Repeat("a", 44) + "…" + strings.Repeat("é", 13) + "_1",
+	} {
+		if got := glanceName(file); got != want {
+			t.Errorf("%s is shown as %s, want %s", file, got, want)
+		}
 	}
 }
 

@@ -36,6 +36,11 @@ type BotConfig struct {
 	Now    func() time.Time
 	// StatusChannel is #bots, where the member commands answer.
 	StatusChannel string
+	// Byline is who a print names and what they did, as its start post says it.
+	// Nil while no status messages are posted.
+	Byline func(job string) (Byline, bool)
+	// Directory names a chat user without mentioning them.
+	Directory Directory
 	// Accounts is the account half, nil while account features are off.
 	Accounts *AccountsService
 	// Log takes what went wrong behind a short answer. Nil logs nothing.
@@ -323,7 +328,7 @@ func (b *Bot) statusOf(ctx context.Context, printers []Printer) Message {
 	msg := Message{Title: "Printers"}
 
 	for _, p := range printers {
-		msg.Fields = append(msg.Fields, Field{Label: p.Label(), Value: b.statusLine(ctx, p)})
+		msg.Cards = append(msg.Cards, b.statusCard(ctx, p))
 	}
 
 	return msg
@@ -407,7 +412,7 @@ func (b *Bot) statusPicked(ctx context.Context, it Interaction, ui UI) {
 	msg := b.statusOf(ctx, printers)
 
 	if len(it.Picked["post"]) == 0 || b.cfg.Chat == nil {
-		m := Modal{Title: "Printer status", Fields: msg.Fields}
+		m := Modal{Title: "Printer status", Cards: msg.Cards}
 		show(ctx, ui, it.ModalID, m, msg)
 
 		return
@@ -437,55 +442,78 @@ func (b *Bot) statusPicked(ctx context.Context, it Interaction, ui UI) {
 	answer("Posted in #bots.")
 }
 
-// statusLine is one printer in a word or two: its state, its print and its
-// heaters.
-func (b *Bot) statusLine(ctx context.Context, p Printer) string {
-	locked := ""
+// statusCard is one printer: its state, then a line each for a lock, its
+// print and whose it is, the question on its screen and its heaters, where there is something
+// to say.
+func (b *Bot) statusCard(ctx context.Context, p Printer) Card {
+	card := Card{Title: p.Label()}
+	card.Icon, card.State = stateLook(p)
 
 	if b.cfg.Accounts != nil {
 		if l, ok := b.cfg.Accounts.LockOf(p.ID); ok && !l.Lifting {
-			locked = "🔒 locked for admins"
+			line := "🔒 Locked for admins"
 			if l.Reason != "" {
-				locked += ": " + l.Reason
+				line += ": " + l.Reason
 			}
-		} else if need := b.cfg.Accounts.NeedsOf(p.ID); need != "" {
-			locked = "needs " + need
+
+			card.Lines = append(card.Lines, line)
 		}
 	}
 
 	if !p.Connected {
-		if locked != "" {
-			return "offline · " + locked
-		}
-
-		return "offline"
-	}
-
-	parts := []string{strings.ToLower(p.State)}
-	if p.State == "" {
-		parts[0] = "online"
-	}
-
-	if locked != "" {
-		parts = append(parts, locked)
+		return card
 	}
 
 	if current, _, err := b.cfg.Fleet.Jobs(ctx, p.ID); err == nil && current != nil {
-		job := fmt.Sprintf("%.0f%% of %s", current.Progress, fileName(*current))
+		progress := fmt.Sprintf("%s %.0f%%", bar(current.Progress), current.Progress)
 		if current.TimeRemaining > 0 {
-			job += ", " + span(current.TimeRemaining) + " to go"
+			progress += " · " + span(current.TimeRemaining) + " left"
 		}
 
-		parts = append(parts, job)
+		card.Lines = append(card.Lines, glanceName(fileName(*current)), progress)
+
+		if whose := b.whose(ctx, current.ID); whose != "" {
+			card.Lines = append(card.Lines, whose)
+		}
 	}
 
 	if p.Dialog != nil && p.Dialog.Title != "" {
-		parts = append(parts, "asking: "+p.Dialog.Title)
+		card.Lines = append(card.Lines, "Asking: "+p.Dialog.Title)
 	}
 
-	parts = append(parts, "nozzle "+temp(p.Nozzle), "bed "+temp(p.Bed))
+	if heat := heaters(p); heat != "" {
+		card.Lines = append(card.Lines, heat)
+	}
 
-	return strings.Join(parts, " · ")
+	return card
+}
+
+// whose is a print's byline as plain text, such as "Started by Example", or
+// nothing when it names nobody. It gives a chat user's display name and never
+// a mention, so looking at the printers notifies nobody.
+func (b *Bot) whose(ctx context.Context, job string) string {
+	if b.cfg.Byline == nil {
+		return ""
+	}
+
+	by, ok := b.cfg.Byline(job)
+	if !ok {
+		return ""
+	}
+
+	name := by.Who.Name
+
+	if by.Who.Chat != "" && b.cfg.Directory != nil {
+		if n, err := b.cfg.Directory.Name(ctx, by.Who.Chat); err == nil && n != "" {
+			name = n
+		}
+	}
+
+	if name == "" {
+		return ""
+	}
+
+	return by.Text + " " + name
 }
 
 // jobsPick is the callback of the window that picks printers for jobs.

@@ -1,0 +1,60 @@
+[
+  {
+    "type": "header",
+    "text": {
+      "type": "plain_text",
+      "text": "Printers",
+      "emoji": false
+    }
+  },
+  {
+    "type": "rich_text",
+    "elements": [
+      {
+        "type": "rich_text_section",
+        "elements": [
+          {
+            "type": "text",
+            "text": "🔵 "
+          },
+          {
+            "type": "text",
+            "text": "MK4S-1",
+            "style": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " · Printing\nbracket_*v2*_\u003c!channel\u003e\n█████░░░░░ 45% · 1 h 10 min left\nNozzle 215 °C · Bed 60 °C"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "rich_text",
+    "elements": [
+      {
+        "type": "rich_text_section",
+        "elements": [
+          {
+            "type": "text",
+            "text": "🟢 "
+          },
+          {
+            "type": "text",
+            "text": "XL",
+            "style": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " · Idle"
+          }
+        ]
+      }
+    ]
+  }
+]
