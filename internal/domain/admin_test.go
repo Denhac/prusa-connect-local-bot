@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -363,5 +364,22 @@ func TestBackup(t *testing.T) {
 	backups.err = ErrBackupsOff
 	if off := run("UADMIN"); !strings.Contains(text(off[len(off)-1]), "backups are off") {
 		t.Errorf("with backups off: %+v", off)
+	}
+
+	backups.err = fmt.Errorf("%w: 504", ErrBackupTooSlow)
+	if slow := run("UADMIN"); !strings.Contains(text(slow[len(slow)-1]), "ran out of time") {
+		t.Errorf("past the server's time limit: %+v", slow)
+	}
+
+	// One at a time: a second one asked for meanwhile starts nothing.
+	backups.err = nil
+	made := backups.created
+
+	w.svc.backingUp.Lock()
+	second := run("UADMIN")
+	w.svc.backingUp.Unlock()
+
+	if len(second) != 1 || !strings.Contains(text(second[0]), "already") || backups.created != made {
+		t.Errorf("a second backup was answered %+v", second)
 	}
 }

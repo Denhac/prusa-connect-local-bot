@@ -226,6 +226,9 @@ breaker, the pins and the interplay with locks.
       times (its modification time).
 - [ ] `/prusaconnect backup` as an admin answers "Backup made" with an id. `backup list`
       shows it. As a member, it is refused.
+- [ ] The same with more than a day of print history, on a server that allows the time:
+      the answer comes after some minutes. A second `backup` meanwhile says one is being
+      made. On beta.4 with its default limit, it says the server ran out of time.
 - [ ] `deploy/deploy.sh backup rpi@<server> <dir>` saves an archive readable only by you
       that holds `files/module-data/slack-bot/state.json` and `sqlite/host.db`.
 

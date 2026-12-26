@@ -164,8 +164,18 @@ backup() {
 
 	sudo_password "$host"
 
-	echo "making a server backup on $host (this copies its databases and module releases: some seconds)"
-	answer=$(sudoed "$host" "sudo -n -u '$OWNER' sh -c \"cd '$HOME_DIR' && exec '$BIN' backup create -config '$CONFIG' -json\"") ||
+	echo "making a server backup on $host (this copies its databases and module releases: seconds, or minutes with a long print history)"
+	# The server's /tmp is its own (PrivateTmp), and the first-run wizard can put
+	# the print history there. So the command runs in the running server's view of
+	# the files, and as its user.
+	answer=$(sudoed "$host" "
+		run=\"cd '$HOME_DIR' && exec '$BIN' backup create -config '$CONFIG' -json\"
+		pid=\$(systemctl show -p MainPID --value '$UNIT')
+		if [ \"\${pid:-0}\" -gt 0 ]; then
+			sudo -n nsenter -t \"\$pid\" -m -S \"\$(id -u '$OWNER')\" -G \"\$(id -g '$OWNER')\" sh -c \"\$run\"
+		else
+			sudo -n -u '$OWNER' sh -c \"\$run\"
+		fi") ||
 		fail "the server could not make a backup"
 	# The manifest's first "id" is the backup's; its files carry names, not ids.
 	id=$(printf '%s' "$answer" | grep -o '"id": *"[^"/]*"' | head -n 1 | sed 's/.*: *"\([^"]*\)"/\1/')

@@ -4,6 +4,19 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.18.2 - 2026-12-25
+
+- **`backup` waits for a long backup.** A server that keeps a week of print history needs
+  minutes to copy it, and the bot gave up after 30 seconds. It now waits up to 20
+  minutes. When the server closes the connection before it answers, as beta.4 does after
+  60 seconds, the bot finds the finished backup in the server's list.
+- When the server stops a backup at its own time limit, `backup` says so. Beta.4 allows
+  30 seconds, enough for about 10 hours of history from seven printers.
+  docs/operations.md says what to do about it.
+- A second `backup` while the bot is making one starts nothing and says so.
+- `deploy/deploy.sh backup` works again on a server whose print history is in the
+  service's private `/tmp`, where the first-run wizard can put it.
+
 ## 0.18.1 - 2026-12-25
 
 - The box in the `status` window that posts the answer in #bots starts ticked. Untick it

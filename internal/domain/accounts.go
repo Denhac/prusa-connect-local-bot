@@ -68,6 +68,8 @@ type AccountsService struct {
 	mu sync.Mutex // the writer: held across every account change
 	st MembersState
 
+	backingUp sync.Mutex // held while the server makes a backup for the bot
+
 	pending sync.Mutex // guards the in-memory requests below, never across I/O
 	asks    map[string]linkAsk
 	codes   map[string]*linkCode
@@ -1691,8 +1693,10 @@ func (s *AccountsService) UnadminConfirm(ctx context.Context, it Interaction, ui
 // ----- backup --------------------------------------------------------------
 
 // backupWait bounds the server's making of a backup, which copies its
-// databases and module releases: some seconds on a Raspberry Pi.
-const backupWait = 2 * time.Minute
+// databases and module releases: some seconds on a Raspberry Pi, and several
+// minutes with a week of print history. An answer to a typed command can come
+// for 30 minutes.
+const backupWait = 20 * time.Minute
 
 // Backup makes a backup of the printer server, or with "list" shows the ones
 // it keeps. It answers through ui itself, after the work, on a clock of its
@@ -1715,11 +1719,23 @@ func (s *AccountsService) Backup(ctx context.Context, r Request, args []string, 
 		return Message{}
 	}
 
-	_ = ui.Respond(work, say("Making a backup of the printer server. It takes a few seconds."))
+	if !s.backingUp.TryLock() {
+		return say("The bot is making a backup already. " + SlashCommand + " backup list shows it once it is done.")
+	}
+	defer s.backingUp.Unlock()
+
+	_ = ui.Respond(work, say("Making a backup of the printer server. It can take several minutes when the server keeps "+
+		"a lot of print history. The bot says here when it is done."))
 
 	b, err := s.cfg.Backups.Create(work)
 
 	switch {
+	case errors.Is(err, ErrBackupTooSlow):
+		s.log.Warn("backup: the server ran out of time", "by", r.User, "error", err)
+		_ = ui.Respond(work, say("The printer server ran out of time and made no backup: its print history is too large to "+
+			"copy within the time it gives a request. Under \"Backups\", docs/operations.md says what to do."))
+
+		return Message{}
 	case errors.Is(err, ErrBackupsOff):
 		_ = ui.Respond(work, say("The printer server's backups are off (core.upgrade.enabled in its config)."))
 

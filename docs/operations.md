@@ -103,8 +103,9 @@ The server writes more than the bot, mostly its access-control database
 - every module's data directory, this bot's `state.json` and `audit.log` included
 
 The server keeps the last 5, on the Pi, in
-`/var/lib/prusa-connect/config/config.d/upgrade/backups/`. Each is about 20 MB,
-mostly module releases, so make them by hand rather than on a schedule.
+`/var/lib/prusa-connect/config/config.d/upgrade/backups/`. Each is about 20 MB of
+module releases and settings, plus the print history: about 190 MB for each day of it
+kept, with seven printers. So make them by hand rather than on a schedule.
 
 | to | do |
 |---|---|
@@ -120,6 +121,26 @@ in Slack and sign in to the printer server as an admin. Keep it only where admin
 can read it. The secrets cannot be cut out of a copy: the server's restore checks every
 file against the backup's checksums. If a copy is ever exposed, rotate the Slack tokens
 and the `slackbot` password ([Changing credentials](#changing-credentials)).
+
+### When the server runs out of time
+
+`/prusaconnect backup` says "ran out of time", or the web app says the update "is not in
+a state that allows this step". The server stops any request after
+`core.api.request_timeout`, 30 s by default. On the Pi a backup takes about 4 s, and 0.3 s
+more for each MB of print history, so 30 s is enough for about 85 MB: some 10 hours with
+seven printers.
+
+- **`deploy.sh backup` has no such limit.** It takes minutes, and works meanwhile.
+- **A server release after beta.4** is due to fix it: a backup then goes on when the
+  request ends (upstream commit `fd9f4eaac5`, 2026-12-18). Nothing to set.
+- **On beta.4,** set `core.api.request_timeout` in `/etc/prusa-connect/config.yaml` to
+  `15m` and restart the server. Running prints go on without it; a file being sent to a
+  printer is cut off. Every other request that hangs is then held for as long too, so set
+  it back after the update. The web app still shows
+  an error after 60 s, though the backup finishes and is listed.
+- **Or keep less history:** `retention` on the `history` resource `past`.
+
+A history file in `/tmp` is in memory, and a server restart empties it.
 
 ### Restore the whole server
 

@@ -95,6 +95,10 @@ type Backup struct {
 // (core.upgrade.enabled is false).
 var ErrBackupsOff = errors.New("the server's backups are off")
 
+// ErrBackupTooSlow is a server that stopped a backup at its own time limit,
+// which a long print history can take it past.
+var ErrBackupTooSlow = errors.New("the server ran out of time for the backup")
+
 // Access asks the server who may do what. internal/connect implements it.
 type Access interface {
 	// IsServerAdmin is whether the subject may administer the server's

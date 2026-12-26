@@ -57,6 +57,7 @@ type Session struct {
 	username string
 	password secret.Secret
 	http     *http.Client
+	patient  *http.Client // the same with no time limit of its own, for DoSlow
 	now      func() time.Time
 
 	mu      sync.Mutex
@@ -103,16 +104,18 @@ func New(rawURL, username string, password secret.Secret, now func() time.Time) 
 		return nil, err
 	}
 
-	return &Session{
-		base: base, username: username, password: password, now: now,
-		http: &http.Client{
-			Timeout: 30 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse // a password never follows a redirect
-			},
-			Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext},
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse // a password never follows a redirect
 		},
-	}, nil
+		Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext},
+	}
+
+	patient := *client
+	patient.Timeout = 0
+
+	return &Session{base: base, username: username, password: password, now: now, http: client, patient: &patient}, nil
 }
 
 // Last is the most recent sign-in failure, or nil.
@@ -126,6 +129,18 @@ func (s *Session) Last() error {
 // Do sends one request signed in, and signs in again once if the server
 // answers 401. The caller closes the body.
 func (s *Session) Do(ctx context.Context, method, path string, body []byte, accept string) (*http.Response, error) {
+	return s.do(ctx, s.http, method, path, body, accept)
+}
+
+// DoSlow is Do for a request the server works on for minutes. Only ctx bounds
+// it, so ctx must have a deadline.
+func (s *Session) DoSlow(ctx context.Context, method, path string, body []byte, accept string) (*http.Response, error) {
+	return s.do(ctx, s.patient, method, path, body, accept)
+}
+
+func (s *Session) do(
+	ctx context.Context, client *http.Client, method, path string, body []byte, accept string,
+) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		token, err := s.session(ctx)
 		if err != nil {
@@ -144,7 +159,7 @@ func (s *Session) Do(ctx context.Context, method, path string, body []byte, acce
 			req.Header.Set("Content-Type", "application/json")
 		}
 
-		resp, err := s.http.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("serverhttp: %s %s: %w", method, path, err)
 		}
