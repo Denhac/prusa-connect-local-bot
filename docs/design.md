@@ -571,10 +571,16 @@ person who still qualifies could become an operator again. Hence the backup.
 4. Release, update on the Extensions page, and run the checklist in
    [testing.md](testing.md).
 
-**Workarounds for beta.4,** to take out once the Pi runs a release without the need:
-- `lookFor` and `DoSlow` in `internal/serverhttp`: a backup whose answer the server drops
-  after 60 s. Fixed upstream in `fd9f4eaac5`, which no release had
-  as of 2026-12-25.
+**Long backups.** Beta.4 makes a backup inside the request that asked for it. It stops the
+request after `core.api.request_timeout`, and drops a connection it has not answered within
+60 s. Upstream commit `fd9f4eaac5` (2026-12-17) lets the backup go on by itself, and lifts
+the 60 s for it. No release had it as of 2026-12-26, so look for the commit in a release
+(`git tag --contains fd9f4eaac5`), not for a version number. Once the Pi runs one:
+- `core.api.request_timeout` on the Pi can go back to 30 s.
+- `lookFor` in `internal/serverhttp/backups.go`, which finds a backup whose answer was
+  lost, can go. It still helps when a connection drops for another reason.
+- **`DoSlow` stays.** The server still answers only once the backup is done, which can take
+  minutes, and the bot's other calls give up after 30 s.
 
 ## Licence
 
