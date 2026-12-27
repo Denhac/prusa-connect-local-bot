@@ -507,7 +507,8 @@ authorization, and nobody loses it.
 
 It never reacts to Slack and sends nobody a message.
 - **A full pass** every `sweep_interval` reads every member's page. In between it only
-  rechecks members with a failed check, deletes what is due, and finishes the journal.
+  rechecks members with a failed check, deletes what is due, and tries again each change
+  in the journal that a failed call left open.
 - **The breaker:** a full pass of 4 or more members in which nobody qualifies counts no
   failure against anyone.
 - **The limits:** at most `sweep_max_changes` accounts turned off, and as many deleted, in

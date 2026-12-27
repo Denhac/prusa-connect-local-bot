@@ -753,6 +753,7 @@ func (s *AccountsService) Link(ctx context.Context, r Request, args []string, ui
 
 		s.pending.Lock()
 		s.asks[nonce] = linkAsk{slack: r.User, expires: s.cfg.Now().Add(linkFor)}
+		delete(s.tries, r.User) // a new start: a code is only ever good for the person it was made for
 		s.pending.Unlock()
 
 		err := ui.DM(ctx, Message{
@@ -1292,50 +1293,91 @@ func (s *AccountsService) Recover(ctx context.Context) {
 }
 
 // recoverLocked finishes the journal's entries, with the lock held. The sweep
-// calls it too, so an entry a failed call left open is tried again then.
+// calls it too. An entry whose call to the server fails stays open, and the
+// sweep's next look tries it again.
 func (s *AccountsService) recoverLocked(ctx context.Context, accounts []Account) {
 	if len(s.st.Journal) == 0 {
 		return
 	}
 
-	entries := append([]*JournalEntry(nil), s.st.Journal...)
+	var open []*JournalEntry
 
-	for _, e := range entries {
-		switch e.Op {
-		case opSignup:
-			s.recoverSignup(ctx, e, accounts)
-		case opSuspend:
-			if rec := s.st.Members[e.Code]; rec != nil {
-				_ = s.setViewer(ctx, rec) // an admin account made by hand refuses; nothing to do then
-			}
-		case opElevate:
-			s.recoverElevate(e, accounts)
-		case opClaim:
-			if rec := s.st.Members[e.Code]; rec != nil {
-				if _, suspended := s.st.Suspensions[e.Code]; !suspended {
-					_ = s.cfg.Accounts.SetRole(ctx, rec.AccountID, RoleOperator)
-				}
-			}
+	for _, e := range s.st.Journal {
+		// An account that holds admin by now is not the bot's to change.
+		if err := s.finish(ctx, e, accounts); err != nil && !errors.Is(err, ErrAdminAccount) {
+			s.log.Warn("recover: a change cut short could not be finished; the next look tries again",
+				"op", e.Op, "code", e.Code, "error", err)
+
+			open = append(open, e)
 		}
-
-		s.end(e.Op, e.Code)
 	}
 
+	s.st.Journal = open
 	s.save()
 }
 
-// recoverSignup adopts the account a signup made before a crash, and never
-// one that merely has the same name.
-func (s *AccountsService) recoverSignup(ctx context.Context, e *JournalEntry, accounts []Account) {
-	if rec := s.st.Members[e.Code]; rec != nil && rec.Username == e.Username {
-		// The record was written; only the old account may be left.
-		if e.OldAccountID != "" && find(accounts, e.OldAccountID) != nil {
-			_ = s.cfg.Accounts.Delete(ctx, e.OldAccountID)
-		}
+// finish does what is left of one change, unless what was recorded since, or
+// an account deleted since, leaves nothing to do. It answers the server call
+// that failed. The roles it sets go into accounts too, because the sweep goes
+// on to compare that list with the records.
+func (s *AccountsService) finish(ctx context.Context, e *JournalEntry, accounts []Account) error {
+	switch e.Op {
+	case opSignup:
+		return s.recoverSignup(ctx, e, accounts)
+	case opElevate:
+		s.recoverElevate(e, accounts)
 
-		return
+		return nil
 	}
 
+	rec := s.st.Members[e.Code]
+	if rec == nil {
+		return nil
+	}
+
+	acct := find(accounts, rec.AccountID)
+	_, suspended := s.st.Suspensions[e.Code]
+
+	switch {
+	case acct == nil:
+	case e.Op == opSuspend && suspended:
+		if err := s.setViewer(ctx, rec); err != nil {
+			return err
+		}
+
+		acct.Role = RoleViewer
+	case e.Op == opClaim && !suspended && rec.Lapsed.IsZero():
+		if err := s.cfg.Accounts.SetRole(ctx, rec.AccountID, RoleOperator); err != nil {
+			return err
+		}
+
+		acct.Role = RoleOperator
+	}
+
+	return nil
+}
+
+// recoverSignup adopts the account a signup made before a crash, and never
+// one that merely has the same name. Then it deletes the account the signup
+// replaced, if that is still there.
+func (s *AccountsService) recoverSignup(ctx context.Context, e *JournalEntry, accounts []Account) error {
+	if rec := s.st.Members[e.Code]; rec == nil || rec.Username != e.Username {
+		if !s.adopt(e, accounts) {
+			return nil
+		}
+	}
+
+	if e.OldAccountID == "" || find(accounts, e.OldAccountID) == nil {
+		return nil
+	}
+
+	return s.cfg.Accounts.Delete(ctx, e.OldAccountID)
+}
+
+// adopt records the account a signup made and did not live to record: an
+// operator of the entry's username, made no earlier than the entry, that
+// belongs to nobody.
+func (s *AccountsService) adopt(e *JournalEntry, accounts []Account) bool {
 	for _, a := range accounts {
 		if a.Username != e.Username || a.Role != RoleOperator || a.Created.Before(e.At.Add(-time.Minute)) {
 			continue
@@ -1343,24 +1385,21 @@ func (s *AccountsService) recoverSignup(ctx context.Context, e *JournalEntry, ac
 
 		for _, rec := range s.st.Members {
 			if rec.AccountID == a.ID {
-				return
+				return false
 			}
 		}
 
 		s.st.Members[e.Code] = &MemberRecord{
 			Slack: e.Slack, AccountID: a.ID, Username: a.Username, Via: "created", Since: a.Created,
 		}
-
-		if e.OldAccountID != "" {
-			_ = s.cfg.Accounts.Delete(ctx, e.OldAccountID)
-		}
-
 		s.log.Info("recover: a signup cut short was finished; the member runs password for a password", "account", a.Username)
 
-		return
+		return true
 	}
 
 	s.log.Warn("recover: a signup cut short left no account to adopt", "username", e.Username)
+
+	return false
 }
 
 // recoverElevate finishes an admin command cut short: an account the server

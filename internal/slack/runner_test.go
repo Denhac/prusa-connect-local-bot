@@ -445,3 +445,53 @@ func TestClosingSubmit(t *testing.T) {
 		t.Errorf("another submit was acknowledged with %+v and reached the bot %d times", got.payloads, len(bot.seen))
 	}
 }
+
+// held is a bot whose answer to a window's submit waits for release.
+type held struct {
+	echo
+	release chan struct{}
+}
+
+func (h held) Interact(context.Context, domain.Interaction, domain.UI) { <-h.release }
+
+// ackOrder is the envelopes acknowledged, in order.
+type ackOrder chan string
+
+func (o ackOrder) Ack(req socketmode.Request, _ ...any) error {
+	o <- req.EnvelopeID
+
+	return nil
+}
+
+// TestASlowSubmitHoldsUpNobody acknowledges a command while a window's submit
+// still waits for its answer. Slack gives each 3 seconds.
+func TestASlowSubmitHoldsUpNobody(t *testing.T) {
+	f := &fakeSlack{users: map[string]map[string]any{"U1": {"id": "U1"}}}
+	r, api, server := newRunner(t, f, false)
+
+	bot := held{release: make(chan struct{})}
+	r.handler = bot
+
+	var cb slack.InteractionCallback
+	cb.Type, cb.User.ID, cb.Team.ID = slack.InteractionTypeViewSubmission, "U1", team
+	cb.View.ID, cb.View.CallbackID = "V1", "lock-pick"
+
+	acked := make(ackOrder, 2)
+	r.dispatch(context.Background(), acked, api, socketmode.Event{
+		Type: socketmode.EventTypeInteractive, Data: cb, Request: &socketmode.Request{EnvelopeID: "submit"},
+	})
+	r.dispatch(context.Background(), acked, api, socketmode.Event{
+		Type: socketmode.EventTypeSlashCommand, Data: command(server, "U1", team, "bot"), Request: &socketmode.Request{EnvelopeID: "command"},
+	})
+
+	if first := <-acked; first != "command" {
+		t.Errorf("the %s was acknowledged first", first)
+	}
+
+	close(bot.release)
+	r.wg.Wait()
+
+	if second := <-acked; second != "submit" {
+		t.Errorf("then the %s was acknowledged", second)
+	}
+}

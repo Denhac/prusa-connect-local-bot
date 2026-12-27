@@ -4,6 +4,22 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.19.1 - 2026-12-26
+
+- **Too many wrong codes at `link` no longer lock a person out** until the module restarts.
+  Starting again with `link`, as the answer says to, works.
+- **A change the printer server refused is tried until it goes through.** The bot said "It
+  will try again" and did so once. Now each hourly look tries again: turning a claimed
+  account on, turning a suspended one off, and deleting an account a signup replaced.
+- **A claimed account is no longer suspended by mistake.** One the bot could not turn on
+  at first could be filed as suspended "by an admin on the server", even when the second
+  try worked.
+- **A lifted suspension stays lifted.** One whose first try had failed at the server could
+  be carried out again after an admin lifted it.
+- **One slow window no longer holds up everyone else.** While a window's answer took a
+  moment, commands from other people waited too, and Slack could tell them the command
+  failed.
+
 ## 0.19.0 - 2026-12-26
 
 Less to maintain: about 750 fewer lines of code, and a design document less than half as

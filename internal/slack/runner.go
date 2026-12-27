@@ -216,8 +216,10 @@ type acker interface {
 	Ack(req socketmode.Request, payload ...any) error
 }
 
-// dispatch handles one Socket Mode event. Every request is acknowledged at
-// once, inside Slack's 3 seconds; the answer follows through response_url.
+// dispatch handles one Socket Mode event, and waits for nothing. Every request
+// is acknowledged at once, inside Slack's 3 seconds, but a window's submit,
+// which waits a little for its answer on a goroutine of its own; the answer to
+// the others follows through response_url.
 func (r *Runner) dispatch(ctx context.Context, client acker, api *slack.Client, ev socketmode.Event) {
 	switch ev.Type {
 	case socketmode.EventTypeConnecting:
@@ -252,10 +254,13 @@ func (r *Runner) dispatch(ctx context.Context, client acker, api *slack.Client, 
 			g := newGate(cb.View.ID)
 			r.interact(ctx, api, cb, g)
 
-			view := g.acknowledge(r.now)
-			if err := client.Ack(*ev.Request, slack.NewUpdateViewSubmissionResponse(&view)); err != nil {
-				r.log.Warn("could not acknowledge a window's submit", "error", err)
-			}
+			// Not here: this loop reads every event, and Slack gives each 3 s.
+			r.wg.Go(func() {
+				view := g.acknowledge(r.now)
+				if err := client.Ack(*ev.Request, slack.NewUpdateViewSubmissionResponse(&view)); err != nil {
+					r.log.Warn("could not acknowledge a window's submit", "error", err)
+				}
+			})
 		case ok && cb.Type == slack.InteractionTypeBlockActions:
 			r.ack(client, ev)
 			r.interact(ctx, api, cb, nil)

@@ -60,6 +60,7 @@ type fakeAccounts struct {
 	createErr error
 	listErr   error
 	roleErr   error
+	deleteErr error
 	grants    map[string][]string
 	deletes   []string
 	lists     int
@@ -159,6 +160,10 @@ func (a *fakeAccounts) Unadmin(_ context.Context, id, role string) error {
 }
 
 func (a *fakeAccounts) Delete(_ context.Context, id string) error {
+	if a.deleteErr != nil {
+		return a.deleteErr
+	}
+
 	for i, x := range a.list {
 		if x.ID == id {
 			if x.Role == RoleAdmin {
@@ -583,6 +588,11 @@ func TestLinkRefusals(t *testing.T) {
 	if got := w.svc.Link(context.Background(), Request{User: "U1"}, []string{"WRONG123"}, &fakeUI{}); !strings.Contains(got.Lines[0], "Too many") {
 		t.Errorf("after %d wrong codes: %+v", maxLinkTries, got)
 	}
+
+	// Starting again, as the answer says to, works.
+	if got := linkAs(t, w, "U1", "user:admin1"); !strings.Contains(strings.Join(got.Lines, " "), "admin account boss") {
+		t.Errorf("linking again after too many wrong codes said %+v", got)
+	}
 }
 
 // TestSuspension holds while the member still qualifies, and lifts.
@@ -684,6 +694,100 @@ func TestRecoverAdoptsOnlyTheBotsOwnAccount(t *testing.T) {
 
 	if len(w.saved.Journal) != 0 {
 		t.Errorf("the journal still holds %v", w.saved.Journal)
+	}
+}
+
+// TestAClaimKeepsTrying turns a claimed account on once the server lets the
+// bot, however many looks that takes, and never takes it for one an admin
+// turned off: not while it waits, and not in the look that finishes it.
+func TestAClaimKeepsTrying(t *testing.T) {
+	for name, last := range map[string]time.Duration{"finished by a look": 26 * time.Hour, "finished by a full pass": 50 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.accounts.list = append(w.accounts.list, Account{ID: "old", Username: "olduser", Role: RoleViewer})
+			w.accounts.roleErr = errors.New("503")
+
+			if got := linkAs(t, w, "U1", "user:old"); !strings.Contains(strings.Join(got.Lines, " "), "It will try again") {
+				t.Fatalf("a claim the server refused said %+v", got)
+			}
+
+			for _, at := range []time.Duration{time.Hour, 2 * time.Hour, 25 * time.Hour} {
+				w.sweep(t, at)
+
+				if len(w.saved.Journal) != 1 || len(w.saved.Suspensions) != 0 {
+					t.Fatalf("after a look that failed at %v: journal %d, suspensions %+v", at, len(w.saved.Journal), w.saved.Suspensions)
+				}
+			}
+
+			w.accounts.roleErr = nil
+			w.sweep(t, last)
+
+			if w.accounts.get("old").Role != RoleOperator || len(w.saved.Journal) != 0 || len(w.saved.Suspensions) != 0 {
+				t.Errorf("once the server answers: role %s, journal %v, suspensions %v",
+					w.accounts.get("old").Role, w.saved.Journal, w.saved.Suspensions)
+			}
+		})
+	}
+}
+
+// TestALiftedSuspensionStaysLifted drops what is left of a suspension that
+// failed at the server once an admin has lifted it.
+func TestALiftedSuspensionStaysLifted(t *testing.T) {
+	w := adminWorld(t)
+	w.accounts.roleErr = errors.New("503")
+	w.click("UADMIN", w.svc.Suspend(context.Background(), Request{User: "UADMIN"}, []string{"abcd"}), &fakeUI{})
+	w.sweep(t, time.Hour)
+
+	if len(w.saved.Journal) != 1 {
+		t.Fatalf("a suspension the server refused twice left the journal %v", w.saved.Journal)
+	}
+
+	w.accounts.roleErr = nil
+	w.click("UADMIN", w.svc.Unsuspend(context.Background(), Request{User: "UADMIN"}, []string{"abcd"}), &fakeUI{})
+	w.sweep(t, 2*time.Hour)
+
+	if w.role("ABCD") != RoleOperator || len(w.saved.Suspensions) != 0 || len(w.saved.Journal) != 0 {
+		t.Errorf("after the suspension was lifted: role %s, suspensions %v, journal %v", w.role("ABCD"), w.saved.Suspensions, w.saved.Journal)
+	}
+}
+
+// TestAReplacedAccountIsDeletedInTheEnd tries again to delete the account a
+// signup replaced, and leaves alone one an admin made an admin meanwhile or
+// deleted.
+func TestAReplacedAccountIsDeletedInTheEnd(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(w *world)
+		looks  int // that leave the entry open
+		left   bool
+	}{
+		"the server refuses": {func(w *world) { w.accounts.deleteErr = errors.New("503") }, 2, false},
+		"made an admin":      {func(w *world) { w.accounts.get("old").Role = RoleAdmin }, 0, true},
+		"deleted by hand":    {func(w *world) { w.accounts.list = deleteAccount(w.accounts.list, "old") }, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.accounts.list = append(w.accounts.list,
+				Account{ID: "old", Username: "example", Role: RoleOperator, Created: start.Add(-time.Hour)},
+				Account{ID: "new", Username: "example.user", Role: RoleOperator, Created: start})
+			w.svc.st.Members["ABCD"] = &MemberRecord{Slack: "U1", AccountID: "new", Username: "example.user", Via: "created", Since: start}
+			w.svc.st.Journal = []*JournalEntry{{Op: opSignup, Code: "ABCD", Slack: "U1", Username: "example.user", OldAccountID: "old", At: start}}
+			c.change(w)
+
+			for look := range c.looks {
+				w.sweep(t, time.Duration(look+1)*time.Hour)
+
+				if len(w.saved.Journal) != 1 {
+					t.Fatalf("look %d gave up", look+1)
+				}
+			}
+
+			w.accounts.deleteErr = nil
+			w.sweep(t, 5*time.Hour)
+
+			if left := w.accounts.get("old") != nil; left != c.left || len(w.saved.Journal) != 0 {
+				t.Errorf("the old account is there: %v, want %v; journal %v", left, c.left, w.saved.Journal)
+			}
+		})
 	}
 }
 
