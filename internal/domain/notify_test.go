@@ -131,6 +131,82 @@ func TestNeedsAPerson(t *testing.T) {
 		"reply attention/a/"+unix(start)+": ✅ Answered.")
 }
 
+// TestNeedsAPersonNamesWhosePrintItIs tags the person of the print that waits,
+// after a restart too, and nobody when the printer waits outside a print.
+func TestNeedsAPersonNamesWhosePrintItIs(t *testing.T) {
+	who := &Person{Chat: "U1", Name: "example"}
+	other := &Person{Chat: "U2", Name: "other"}
+
+	begin := func(id string, by *Person, credit Credit, after time.Duration) Event {
+		j := job(id)
+		j.By, j.Credit, j.Started = by, credit, start.Add(after)
+
+		return Event{Kind: EventJobStarted, Device: "a", Job: j}
+	}
+	end := func(id string) Event {
+		return Event{Kind: EventJobSettled, Device: "a", Job: ended(id, OutcomeFinished, time.Hour)}
+	}
+
+	cases := map[string]struct {
+		before []Event
+		want   *Byline
+	}{
+		"their print":            {[]Event{begin("j1", who, CreditStarted, 0)}, &Byline{"Started by", *who}},
+		"a file they sent":       {[]Event{begin("j1", who, CreditUploaded, 0)}, &Byline{"Uploaded by", *who}},
+		"nobody known":           {[]Event{begin("j1", nil, CreditStarted, 0)}, nil},
+		"no print":               {nil, nil},
+		"after their print":      {[]Event{begin("j1", who, CreditStarted, 0), end("j1")}, nil},
+		"the print after theirs": {[]Event{begin("j1", other, CreditStarted, 0), end("j1"), begin("j2", who, CreditStarted, 2*time.Hour)}, &Byline{"Started by", *who}},
+		// The end of j1 never reached the bot.
+		"after an end was missed": {[]Event{begin("j1", other, CreditStarted, 0), begin("j2", who, CreditStarted, 2*time.Hour), end("j2")}, nil},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			n := newNotifier()
+			for _, ev := range c.before {
+				n.Apply(ev, start)
+			}
+
+			n = NewNotifier(DefaultNotifyConfig(), roundTrip(t, n.State()))
+			n.Rebuild(Snapshot{Printers: []Printer{{ID: "a", Name: "MK4S-1", Connected: true, State: "ATTENTION"}}}, start)
+
+			got := n.Tick(start.Add(30 * time.Second))
+			if len(got) != 1 || got[0].Kind != ActPost {
+				t.Fatalf("said %+v, want one new post", got)
+			}
+
+			switch by := got[0].Message.Byline; {
+			case (by == nil) != (c.want == nil):
+				t.Errorf("byline %+v, want %+v", by, c.want)
+			case by != nil && *by != *c.want:
+				t.Errorf("byline %+v, want %+v", *by, *c.want)
+			}
+		})
+	}
+}
+
+// TestNeedsAPersonSaysWhatFor reads the code a printer sends for the question on
+// its screen. The code can come after the printer's state does.
+func TestNeedsAPersonSaysWhatFor(t *testing.T) {
+	n := newNotifier()
+	n.Apply(Event{Kind: EventStateChanged, Device: "a", State: "ATTENTION"}, start)
+	n.Apply(Event{Kind: EventIssuesChanged, Device: "a",
+		Issues: []Issue{{Reason: "awaiting_operator", Severity: "error"}},
+		Dialog: &Dialog{Code: "26804", Buttons: []string{"Yes", "No"}}}, start.Add(time.Second))
+
+	got := NewNotifier(DefaultNotifyConfig(), roundTrip(t, n.State())).Tick(start.Add(30 * time.Second))
+	if len(got) != 1 || !strings.HasSuffix(got[0].Message.Plain(), "needs a person: no filament is loaded") ||
+		got[0].Message.Link != "https://prusa.io/26804" {
+		t.Errorf("said %+v", got)
+	}
+
+	n = newNotifier()
+	n.Apply(Event{Kind: EventStateChanged, Device: "a", State: "ATTENTION"}, start)
+	expect(t, "nothing to go by", n.Tick(start.Add(30*time.Second)),
+		"post attention/a/"+unix(start)+": ⚠ MK4S-1 needs a person: the printer is waiting [still a]")
+}
+
 func TestAQuestionAnsweredAtOncePostsNothing(t *testing.T) {
 	n := newNotifier()
 	n.Apply(Event{Kind: EventStateChanged, Device: "a", State: "ATTENTION"}, start)

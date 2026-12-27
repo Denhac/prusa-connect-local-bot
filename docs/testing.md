@@ -91,8 +91,10 @@ line says what to do, then what must happen.
       pressed Print.
 - [ ] Restart the server mid-print. Nothing is posted twice, and the end still lands in
       the thread.
-- [ ] A printer that waits for a person (`awaiting_operator`) posts once. A printer
-      that drops off mid-print posts once.
+- [ ] A printer that waits for a person (`awaiting_operator`) mid-print posts once, as a
+      new post that says what it needs and mentions the person its start post names. Send
+      a file sliced for a filament that is not loaded to see one. One that waits while
+      nothing prints mentions nobody. A printer that drops off mid-print posts once.
 - [ ] `status` in #bots opens a window listing every printer with its state. The box
       "Post the answer in #bots" starts ticked. Ticking two printers and pressing Show
       posts their status in #bots, followed by a picture from each one that has a camera.

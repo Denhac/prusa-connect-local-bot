@@ -112,7 +112,7 @@ func dialogOf(d *deviceapi.Dialog) *domain.Dialog {
 		return nil
 	}
 
-	return &domain.Dialog{Title: d.Title, Text: d.Text, Buttons: d.Buttons}
+	return &domain.Dialog{Title: d.Title, Text: d.Text, Code: d.Code, Buttons: d.Buttons}
 }
 
 // Jobs is one printer's print on the bed and the one before it.

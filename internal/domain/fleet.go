@@ -49,9 +49,11 @@ type Issue struct {
 }
 
 // Dialog is what a printer's screen asks while it waits for a person.
+// Most come from Prusa's printers as a Code and no words; see Question.
 type Dialog struct {
 	Title   string
 	Text    string
+	Code    string
 	Buttons []string
 }
 

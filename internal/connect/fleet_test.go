@@ -94,13 +94,13 @@ func TestPrinterOf(t *testing.T) {
 	p := printerOf(deviceapi.Device{
 		ID: "a", Name: "MK4S-1", Connected: true, State: state,
 		Issues: []deviceapi.Issue{{Reason: "awaiting_operator", Severity: "error"}},
-		Dialog: &deviceapi.Dialog{Title: "Filament runout"},
+		Dialog: &deviceapi.Dialog{Title: "Filament runout", Code: "26829"},
 	})
 
 	switch {
 	case p.State != "PRINTING", !p.Nozzle.Known || p.Nozzle.Target != 215, p.Bed.Now != 59.8:
 		t.Errorf("printer is %+v", p)
-	case len(p.Issues) != 1 || p.Dialog == nil || p.Dialog.Title != "Filament runout":
+	case len(p.Issues) != 1 || p.Dialog == nil || p.Dialog.Title != "Filament runout" || p.Dialog.Code != "26829":
 		t.Errorf("issues are %+v %+v", p.Issues, p.Dialog)
 	}
 

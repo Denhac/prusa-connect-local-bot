@@ -446,8 +446,8 @@ func (b *Bot) statusCard(ctx context.Context, p Printer) Card {
 		}
 	}
 
-	if p.Dialog != nil && p.Dialog.Title != "" {
-		card.Lines = append(card.Lines, "Asking: "+p.Dialog.Title)
+	if asks := p.Dialog.Question(); asks != "" {
+		card.Lines = append(card.Lines, "Asking: "+asks)
 	}
 
 	if heat := heaters(p); heat != "" {

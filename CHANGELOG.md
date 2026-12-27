@@ -4,6 +4,22 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.19.3 - 2026-12-26
+
+- **The post about a printer that needs a person says what it needs.** Prusa's printers
+  send most questions as a code and no words, and the bot dropped the code, so the post
+  only said "the printer is waiting". It now says, for example, "the filament this file
+  needs is not loaded, or is of another type", and links to Prusa's page about the code. A
+  code the bot has no words for is posted as its number, with the link.
+- `status` says the same after "Asking:".
+
+## 0.19.2 - 2026-12-26
+
+- **A printer that needs a person tags the one whose print is waiting.** The post in #bots
+  ends with the same line as the print's start post, such as "Started by @someone", so they
+  are notified. It names nobody when the start post named nobody, or when nothing is
+  printing.
+
 ## 0.19.1 - 2026-12-26
 
 - **Too many wrong codes at `link` no longer lock a person out** until the module restarts.

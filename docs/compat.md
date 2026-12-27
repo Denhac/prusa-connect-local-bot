@@ -50,7 +50,7 @@ them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 | every device event | the printer is the envelope's `subject`, `device:<id>` (`event.ParseOrigin`). The payloads also carry `device_id`, except the job events |
 | `device.job.started` | `event.JobStarted`: `job_id`, `display_name`, `path`, `command_id`, `started`. `command_id` is the instruction that started the print, absent for one started at the printer's screen. The file can still be that of the print before (design.md, "Which file a print is of") |
 | `device.job.settled` | `event.JobSettled`: as above, plus `ended`, `outcome` (finished, failed, cancelled, unknown), `time_printing_s` and `filament_used_mm` with their `_known` flags |
-| `device.issues.changed` | `issues` (`reason`, `severity`, `detail`) and `dialog` (`title`, `text`, `buttons`), the whole list each time |
+| `device.issues.changed` | `issues` (`reason`, `severity`, `detail`) and `dialog` (`code`, `title`, `text`, `buttons`; an MK4S sent only the code and the buttons, 2026-12-26), the whole list each time |
 | `device.state.changed` | `event.StateChanged`: `to` |
 | `device.presence.changed` | `connected` |
 | `device.arrived`, `device.departed` | the type alone |

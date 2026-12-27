@@ -299,7 +299,15 @@ snapshots and the clock go in, and posts, replies and updates come out.
 - A print has one message, by its job id. Its end is a reply in the thread with a still,
   and the message itself is rewritten with the outcome.
 - A printer that needs a person is posted after 30 seconds, so a question answered at
-  once posts nothing. One that drops off is posted after 2 minutes, and only mid-print.
+  once posts nothing. It is a post of its own, not a reply or an edit, and ends with the
+  byline of the print that waits: Slack notifies the person a new post mentions, and
+  nobody of an edit.
+- What it needs is the printer's own title or text, else what its code means. Prusa's
+  firmware sends most questions as a code alone. `internal/domain/question.go` has words
+  for the codes that can stop a print, and `https://prusa.io/<code>` is Prusa's page for
+  every code. Prusa's own texts are not copied: they are under the GPL, and this module is
+  MIT.
+- A printer that drops off is posted after 2 minutes, and only mid-print.
 - A start of the module is posted only after a gap of 2 minutes or on a new version, since
   every settings change restarts it.
 

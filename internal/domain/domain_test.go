@@ -457,6 +457,7 @@ func TestStatusCards(t *testing.T) {
 		"at temperature":    {Printer{Connected: true, State: "PAUSED", Nozzle: Temp{Now: 213.4, Target: 215, Known: true}, Bed: cold}, "🟡 P · Paused\nNozzle 213 °C"},
 		"off and still hot": {Printer{Connected: true, State: "FINISHED", Nozzle: Temp{Now: 120, Known: true}, Bed: Temp{Now: 55, Known: true}}, "🟡 P · Finished\nNozzle 120 °C · Bed 55 °C"},
 		"a question":        {Printer{Connected: true, State: "ATTENTION", Dialog: &Dialog{Title: "Filament runout"}}, "🟡 P · Needs attention\nAsking: Filament runout"},
+		"a code":            {Printer{Connected: true, State: "ATTENTION", Dialog: &Dialog{Code: "26804"}}, "🟡 P · Needs attention\nAsking: no filament is loaded"},
 		"an error":          {Printer{Connected: true, State: "ERROR"}, "🔴 P · Error"},
 		"no state":          {Printer{Connected: true}, "⚪ P · Online"},
 		"an unknown state":  {Printer{Connected: true, State: "MANIPULATING"}, "⚪ P · Manipulating"},

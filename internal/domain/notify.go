@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"slices"
 	"sort"
 	"strconv"
@@ -87,6 +88,8 @@ type Pending struct {
 	Posted bool      `json:"posted"`
 	Title  string    `json:"title,omitempty"`
 	Text   string    `json:"text,omitempty"`
+	// Link is a page about what the printer waits for.
+	Link string `json:"link,omitempty"`
 	// Job is the print a printer went away during.
 	Job string `json:"job,omitempty"`
 }
@@ -259,7 +262,7 @@ func (n *Notifier) Tick(now time.Time) []Action {
 		pend.Posted = true
 		out = append(out, Action{
 			Kind: ActPost, Thread: attentionKey(device, pend.Since), StillOf: device,
-			Message: attentionMessage(n.name(device), pend),
+			Message: n.attentionMessage(device, pend),
 		})
 	}
 
@@ -379,15 +382,16 @@ func (n *Notifier) settled(device string, j Job, gap bool) []Action {
 
 // attention starts or ends a "needs a person" for one printer.
 func (n *Notifier) attention(device string, now time.Time) []Action {
-	needs, title, text := n.needsPerson(device)
+	asks := n.needsPerson(device)
 	pend, waiting := n.st.Attention[device]
 
 	switch {
-	case needs && !waiting:
-		n.st.Attention[device] = &Pending{Since: now, Title: title, Text: text}
-	case needs && !pend.Posted:
-		pend.Title, pend.Text = title, text
-	case !needs && waiting:
+	case asks != nil && !waiting:
+		asks.Since = now
+		n.st.Attention[device] = asks
+	case asks != nil && !pend.Posted:
+		pend.Title, pend.Text, pend.Link = asks.Title, asks.Text, asks.Link
+	case asks == nil && waiting:
 		delete(n.st.Attention, device)
 
 		if pend.Posted {
@@ -401,7 +405,9 @@ func (n *Notifier) attention(device string, now time.Time) []Action {
 	return nil
 }
 
-func (n *Notifier) needsPerson(device string) (bool, string, string) {
+// needsPerson is what the printer waits for a person to do, or nil when it does
+// not.
+func (n *Notifier) needsPerson(device string) *Pending {
 	p := n.printer(device)
 	needs := p.state == stateAttention
 	detail := ""
@@ -417,27 +423,30 @@ func (n *Notifier) needsPerson(device string) (bool, string, string) {
 	}
 
 	if !needs {
-		return false, "", ""
+		return nil
 	}
 
+	asks := &Pending{Title: cmp.Or(p.dialog.Question(), detail, "the printer is waiting"), Link: p.dialog.Help()}
 	if p.dialog != nil && p.dialog.Title != "" {
-		return true, p.dialog.Title, p.dialog.Text
+		asks.Text = p.dialog.Text
 	}
 
-	if detail != "" {
-		return true, detail, ""
-	}
-
-	return true, "the printer is waiting", ""
+	return asks
 }
 
-func attentionMessage(name string, pend *Pending) Message {
-	lines := []string{"⚠ " + name + " needs a person: " + pend.Title}
+// attentionMessage says what the printer waits for, and names the person of the
+// print that waits, so the post reaches them.
+func (n *Notifier) attentionMessage(device string, pend *Pending) Message {
+	m := Message{Lines: []string{"⚠ " + n.name(device) + " needs a person: " + pend.Title}, Link: pend.Link}
 	if pend.Text != "" {
-		lines = append(lines, pend.Text)
+		m.Lines = append(m.Lines, pend.Text)
 	}
 
-	return Message{Lines: lines}
+	if t, ok := n.st.Jobs[n.openJob(device)]; ok {
+		m.Byline = byline(t.By, t.Credit)
+	}
+
+	return m
 }
 
 // presence starts or ends "away during a print" for one printer.
@@ -467,18 +476,22 @@ func (n *Notifier) presence(device string, now time.Time) []Action {
 	return nil
 }
 
-// openJob is the newest print the channel posted for a printer and has not
-// closed.
+// openJob is a printer's newest print, or "" when that has ended. An older one
+// that is still open is a print whose end the bot missed.
 func (n *Notifier) openJob(device string) string {
-	best, at := "", time.Time{}
+	newest := ""
 
 	for id, t := range n.st.Jobs {
-		if t.Device == device && t.Posted && !t.Settled && (best == "" || t.Started.After(at)) {
-			best, at = id, t.Started
+		if t.Device == device && (newest == "" || t.Started.After(n.st.Jobs[newest].Started)) {
+			newest = id
 		}
 	}
 
-	return best
+	if newest == "" || n.st.Jobs[newest].Settled {
+		return ""
+	}
+
+	return newest
 }
 
 // prune forgets the oldest closed prints beyond KeepJobs.
