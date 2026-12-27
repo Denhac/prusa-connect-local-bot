@@ -94,7 +94,7 @@ func TestRefreshAddsAndNeverTakes(t *testing.T) {
 	w.withRules()
 	w.svc.Signup(context.Background(), Request{User: "U1"}, &fakeUI{})
 
-	if got := ask(w.bot(), Request{User: "U1", Text: "refresh"}); fieldOf(Modal{Fields: got.Fields}, multi) != "no" {
+	if got := ask(w.bot(), Request{User: "U1", Text: "refresh"}); fieldOf(got, multi) != "no" {
 		t.Fatalf("before the authorization, refresh answered %s", text(got))
 	}
 
@@ -102,7 +102,7 @@ func TestRefreshAddsAndNeverTakes(t *testing.T) {
 	w.verifier.bySlack["U1"] = holder("ABCD", "Example User")
 
 	got := ask(w.bot(), Request{User: "U1", Text: "refresh"})
-	if !strings.Contains(text(got), "Recorded now: "+multi) || fieldOf(Modal{Fields: got.Fields}, multi) != "yes" {
+	if !strings.Contains(text(got), "Recorded now: "+multi) || fieldOf(got, multi) != "yes" {
 		t.Fatalf("refresh answered %s", text(got))
 	}
 
@@ -114,7 +114,7 @@ func TestRefreshAddsAndNeverTakes(t *testing.T) {
 	w.verifier.bySlack["U1"] = member("ABCD", "Example User")
 
 	got = ask(w.bot(), Request{User: "U1", Text: "whoami"})
-	if v := fieldOf(Modal{Fields: got.Fields}, multi); !strings.HasPrefix(v, "yes, but") {
+	if v := fieldOf(got, multi); !strings.HasPrefix(v, "yes, but") {
 		t.Errorf("whoami says %q of an authorization the page no longer lists", v)
 	}
 
@@ -250,7 +250,7 @@ func TestLookupShowsAuthorizations(t *testing.T) {
 	w.svc.Signup(context.Background(), Request{User: "U1"}, &fakeUI{})
 
 	got := w.svc.Lookup(context.Background(), Request{User: "UADMIN"}, []string{"abcd"})
-	if v := fieldOf(Modal{Fields: got.Fields}, multi); !strings.HasPrefix(v, "since ") {
+	if v := fieldOf(got, multi); !strings.HasPrefix(v, "since ") {
 		t.Errorf("lookup shows %q for %s", v, multi)
 	}
 }
@@ -291,12 +291,12 @@ func TestBotStatusShowsPrinterRules(t *testing.T) {
 	health := Health{Rules: []RuleStatus{{Printer: "XL Multi", Authorization: multi, Holders: 2}}}
 
 	got := BotStatus(context.Background(), health, fleet, start)
-	if v := fieldOf(Modal{Fields: got.Fields}, "Printer authorizations"); v != "XL Multi needs "+multi+" (2 members hold it), not on the server yet." {
+	if v := fieldOf(got, "Printer authorizations"); v != "XL Multi needs "+multi+" (2 members hold it), not on the server yet." {
 		t.Errorf("bot says %q", v)
 	}
 
 	got = BotStatus(context.Background(), Health{}, fleet, start)
-	if v := fieldOf(Modal{Fields: got.Fields}, "Printer authorizations"); v != "" {
+	if v := fieldOf(got, "Printer authorizations"); v != "" {
 		t.Errorf("with no rules, bot says %q", v)
 	}
 }

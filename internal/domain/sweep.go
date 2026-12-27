@@ -32,11 +32,6 @@ type SweepConfig struct {
 	DeleteAfter time.Duration
 }
 
-// DefaultSweepConfig is module.yaml's defaults: daily, 5, 90 days.
-func DefaultSweepConfig() SweepConfig {
-	return SweepConfig{Interval: 24 * time.Hour, MaxChanges: 5, DeleteAfter: 90 * 24 * time.Hour}
-}
-
 // The sweep's timing.
 const (
 	// recheckAfter is how far apart the two failed checks that turn an
@@ -182,17 +177,12 @@ func (s *AccountsService) SweepOnce(ctx context.Context) SweepResult {
 
 	s.mu.Lock()
 	held := s.apply(ctx, now, full, checks, &res)
-	lastFull := s.st.Sweep.Last
 	own := s.ownBlocks()
 	s.mu.Unlock()
 
 	if full {
 		s.reportGrants(ctx, held, own)
 	}
-
-	s.pending.Lock()
-	s.lastSweep, s.lastFull = &res, lastFull
-	s.pending.Unlock()
 
 	s.log.Info("sweep", "full", res.Full, "checked", res.Checked, "qualify", res.Qualify, "fail", res.Fail,
 		"cannot_tell", res.CannotTell, "turned_off", res.TurnedOff, "deleted", res.Deleted, "held", res.Held,
@@ -253,14 +243,13 @@ func (s *AccountsService) checkAll(ctx context.Context, codes []string, res *Swe
 // apply makes the pass's changes, with the lock held, and answers the member
 // accounts whose grants a full pass reports.
 func (s *AccountsService) apply(ctx context.Context, now time.Time, full bool, checks map[string]checked, res *SweepResult) []Account {
-	accounts, err := s.cfg.Accounts.List(ctx)
-	if err == nil && !slices.ContainsFunc(accounts, func(a Account) bool { return strings.EqualFold(a.Username, s.cfg.BotAccount) }) {
-		err = errors.New("the account list does not hold the bot's own account, so it cannot be trusted")
-	}
-
+	accounts, err := s.trustedAccounts(ctx)
 	if err != nil {
 		res.Problem = "cannot read the accounts: " + err.Error()
 		s.log.Warn("sweep: cannot read the accounts; nothing was applied", "error", err)
+
+		s.st.Sweep.Result = res
+		s.publish() // for the bot command; the next save writes it
 
 		return nil
 	}
@@ -647,16 +636,15 @@ func sortedCodes(members map[string]*MemberRecord) []string {
 	return codes
 }
 
-// SweepStatus is the sweep for the bot command and GET /status.
+// SweepStatus is the sweep for the bot command.
 func (s *AccountsService) SweepStatus() string {
 	cfg := s.cfg.Sweep
 	if cfg.Interval <= 0 {
 		return "off: sweep_interval is 0"
 	}
 
-	s.pending.Lock()
-	last, full := s.lastSweep, s.lastFull
-	s.pending.Unlock()
+	view := s.view.Load()
+	last, full := view.sweep, view.lastFull
 
 	now := s.cfg.Now()
 

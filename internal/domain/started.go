@@ -51,22 +51,7 @@ func (p People) Person(ctx context.Context, accountID string) (*Person, error) {
 // PersonOf is who an account belongs to, by the bot's records: the member it
 // made or claimed it for, or the admin who linked it.
 func (s *AccountsService) PersonOf(accountID string) (Person, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	who, ok := s.view.Load().people[accountID]
 
-	for _, rec := range s.st.Members {
-		if rec.AccountID == accountID && rec.Slack != "" {
-			return Person{Chat: rec.Slack, Name: rec.Username}, true
-		}
-	}
-
-	subject := Account{ID: accountID}.Subject()
-
-	for slack, link := range s.st.Admins {
-		if link.Subject == subject {
-			return Person{Chat: slack, Name: link.Username}, true
-		}
-	}
-
-	return Person{}, false
+	return who, ok
 }

@@ -16,6 +16,8 @@ func TestPerson(t *testing.T) {
 	w.svc.st.Members["ABCD"] = &MemberRecord{Slack: "U1", AccountID: "m1", Username: "example"}
 	w.svc.st.Admins["UADMIN"] = &AdminLink{Subject: "user:admin1", Username: "boss"}
 
+	w.svc.publish()
+
 	p := People{Members: w.svc, Accounts: w.accounts}
 	ctx := context.Background()
 

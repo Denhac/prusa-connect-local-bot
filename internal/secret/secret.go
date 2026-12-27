@@ -48,7 +48,7 @@ func (s Secret) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
 // MarshalJSON writes what String prints, so a status document carries no value.
 func (s Secret) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.String()) //nolint:wrapcheck // a string always encodes.
+	return json.Marshal(s.String())
 }
 
 // UnmarshalJSON reads a JSON string, which is how the host sends a secret setting.

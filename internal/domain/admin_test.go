@@ -18,7 +18,7 @@ func (w *world) elevate(admin, who string) string {
 	}
 
 	ui := &fakeUI{}
-	w.svc.MakeAdminConfirm(context.Background(), Interaction{User: admin, Action: "admin-confirm", Value: msg.Buttons[0].Value}, ui)
+	w.click(admin, msg, ui)
 
 	return said(ui)
 }
@@ -30,7 +30,7 @@ func (w *world) unadmin(admin, who string) string {
 	}
 
 	ui := &fakeUI{}
-	w.svc.UnadminConfirm(context.Background(), Interaction{User: admin, Action: "unadmin-confirm", Value: msg.Buttons[0].Value}, ui)
+	w.click(admin, msg, ui)
 
 	return said(ui)
 }
@@ -142,7 +142,7 @@ func TestAdminConfirmBelongsToItsAdmin(t *testing.T) {
 	msg := w.svc.MakeAdmin(context.Background(), Request{User: "UADMIN"}, []string{"abcd"})
 
 	ui := &fakeUI{}
-	w.svc.MakeAdminConfirm(context.Background(), Interaction{User: "U-ABCD", Action: "admin-confirm", Value: msg.Buttons[0].Value}, ui)
+	w.click("U-ABCD", msg, ui)
 
 	if w.role("ABCD") != RoleOperator || !strings.Contains(said(ui), "expired") {
 		t.Errorf("a click by another user: role %s, said %q", w.role("ABCD"), said(ui))
@@ -199,14 +199,14 @@ func TestSuspendingAnElevatedAdmin(t *testing.T) {
 	w.elevate("UADMIN", "abcd")
 
 	msg := w.svc.Suspend(context.Background(), Request{User: "UADMIN"}, []string{"abcd", "safety"})
-	w.svc.SuspendConfirm(context.Background(), Interaction{User: "UADMIN", Value: msg.Buttons[0].Value}, &fakeUI{})
+	w.click("UADMIN", msg, &fakeUI{})
 
 	if w.role("ABCD") != RoleViewer || !w.svc.st.Members["ABCD"].Elevated.IsZero() || w.svc.st.Admins["U-ABCD"] != nil {
 		t.Fatalf("after suspend: role %s, record %+v", w.role("ABCD"), w.svc.st.Members["ABCD"])
 	}
 
 	msg = w.svc.Unsuspend(context.Background(), Request{User: "UADMIN"}, []string{"abcd"})
-	w.svc.UnsuspendConfirm(context.Background(), Interaction{User: "UADMIN", Value: msg.Buttons[0].Value}, &fakeUI{})
+	w.click("UADMIN", msg, &fakeUI{})
 
 	if w.role("ABCD") != RoleOperator {
 		t.Errorf("after unsuspend: role %s", w.role("ABCD"))

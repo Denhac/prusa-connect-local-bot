@@ -1,10 +1,9 @@
 # What the module relies on from each side
 
-When something breaks after the server, Slack, the Pi camera bots or denhac.org
-change, this page says what the module depends on, and which package holds the code.
+When something breaks after the server, Slack or denhac.org change, this page says what the module depends on, and which package holds the code.
 
 **Update this page in the same commit as code that starts relying on something
-new.** `make compat-live` (phase 1) checks the server's part against a running server.
+new.**
 
 ## The prusa-connect server
 
@@ -32,7 +31,7 @@ them. Read the `[sdk]` lines of each release's `docs/CHANGELOG.md`.
 | Settings change | the host restarts the module, so `plugin.configure` comes once per process |
 | `plugin.ping` | answered by the SDK. Three misses in a row and the module is restarted |
 | `plugin.shutdown` | the host closes the connection when it answers, and kills the process group 5 s after the call began. systemd may send SIGTERM directly |
-| `routes.serve` | `GET /status`, through `routesapi.Serve`. A GET needs `view_resource` on the instance |
+| `routes.serve` | `GET /link`, through `routesapi.Serve`. A GET needs `view_resource` on the instance |
 
 ### Calls the module makes (`internal/connect`)
 
@@ -114,16 +113,6 @@ Library: `github.com/slack-go/slack v0.36.0` (`socketmode` included).
 | `chat.postMessage` (`chat:write`) | status messages, and replies with `thread_ts`. About one a second per channel; a `429` is waited out once, as its `Retry-After` says |
 | `chat.update` | the start message, rewritten with the outcome when the print ends |
 | `files.getUploadURLExternal`, `files.completeUploadExternal` (`files:write`) | camera stills, through slack-go's `UploadFileContext`, into a thread or the channel |
-
-## The Pi camera API (`internal/camera`)
-
-The contract is the sister project's `docs/api.md`, v1.
-
-| what | details |
-|---|---|
-| `GET /v1/cameras/{id}/still` | `wait=10&max_age=30` for a status posted in #bots, `max_age=60` for a status message's still. `200` with `Content-Type: image/jpeg`; `503` is live view on (the bot says so); anything else is a failure |
-| Addresses | from the `cameras` setting. Private, loopback and link-local addresses only, checked when the connection is made, never Tailscale's `100.64.0.0/10` or `fd7a:115c:a1e0::/48`. No redirects, at most 8 MiB, 15 s |
-| Egress | the Pi hosts cannot be named in `module.yaml`: its `egress` grammar takes a host or a `string`/`url` option, and `cameras` is an object. Egress is not enforced at run time |
 
 ## denhac.org (`internal/verify`)
 

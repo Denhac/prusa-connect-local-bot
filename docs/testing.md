@@ -57,12 +57,11 @@ installed from `core.modules_local`.
 - The sweep can be watched without waiting a day: its first look comes 2 minutes
   after the module starts. Every settings change restarts the module.
 
-`make demo`, with simulated printers, is in the design but not built. The checklist
-uses the test server's real printers.
+The checklist uses the test server's real printers.
 
 ## The checklist
 
-Run it before calling a phase done, and after a change to the area it covers. Each
+Run it before a release that matters, and after a change to the area it covers. Each
 line says what to do, then what must happen.
 
 ### Install and health
@@ -75,7 +74,7 @@ line says what to do, then what must happen.
 - [ ] Downgrade to the release before, then update again. Both start, and the state
       file survives.
 
-### Status messages (phase 1)
+### Status messages
 
 - [ ] Start a real print. #bots gets the start with a camera still, and its end with a
       still in the same thread.
@@ -123,7 +122,7 @@ line says what to do, then what must happen.
 - [ ] Closing the window before a slow answer (`backup`) arrives: the answer comes as a
       direct message.
 
-### Accounts (phase 2)
+### Accounts
 
 - [ ] `help` as a member lists no admin commands. As a linked admin, it lists them
       under "Admins".
@@ -156,7 +155,7 @@ line says what to do, then what must happen.
 - [ ] Crash recovery: restart the server just after confirming a suspend. After the
       start the account is a viewer, and the journal is empty.
 
-### Locking printers (0.13.0)
+### Locking printers
 
 Use a test member account and a printer nobody is printing on.
 
@@ -168,8 +167,8 @@ Use a test member account and a printer nobody is printing on.
       it from PrusaSlicer is refused. An admin still sees and uses it.
 - [ ] In #bots, `status` shows it "Locked for admins: testing".
 - [ ] A new member's `signup` while it is locked: their account is blocked at once.
-- [ ] Lift one member's block by hand on the Printer tab. After 5 minutes it is still
-      lifted, and the log has a `lock: an admin lifted a block` line.
+- [ ] Lift one member's block by hand on the Printer tab. Within 5 minutes it is back,
+      and the log has a `blocks: some blocks the bot wrote were gone` line.
 - [ ] Write a block by hand for another account first, then `unlock <printer>` and
       confirm. #bots gets "🔓 … is unlocked". Every block the bot wrote is gone; the
       hand-written one stays.
@@ -178,7 +177,7 @@ Use a test member account and a printer nobody is printing on.
 - [ ] Crash recovery: restart the server just after confirming a lock. Within a few
       minutes of the start, every member account is blocked.
 
-### Printers that need another authorization (0.14.0, 0.15.0)
+### Printers that need another authorization
 
 Use a test member whose denhac page lists "Multi Tool 3D Printer User" (the holder),
 a test member whose page does not (the other), and a printer nobody is printing on.
@@ -201,11 +200,10 @@ a test member whose page does not (the other), and a printer nobody is printing 
       `refresh`. As the holder it says "yes, for MK4S Blue". `lookup` shows the
       holder's authorization "since …".
 - [ ] Lift the other member's block by hand on the Printer tab, then press
-      Restart for the module on the Extensions page. A minute later it is still
-      lifted, and the log has `an admin lifted a block … while the rule names it`.
+      Restart for the module on the Extensions page. About a minute later it is back.
 - [ ] `lock` the printer, then `unlock` it. Locked, the holder is blocked too. The
       unlock answers, and posts in #bots, that members with the authorization can use
-      it again; the holder's block is gone and the other's stays lifted.
+      it again; the holder's block is gone and the other's is still there.
 - [ ] Rename the printer on the server. `bot` says `printer_authorizations still calls
       it "MK4S Blue": rename it there too`, and after a restart the blocks are all
       still there. Rename it back.
@@ -232,7 +230,7 @@ breaker, the pins and the interplay with locks.
 - [ ] `deploy/deploy.sh backup rpi@<server> <dir>` saves an archive readable only by you
       that holds `files/module-data/slack-bot/state.json` and `sqlite/host.db`.
 
-### The sweep (phase 3)
+### The sweep
 
 - [ ] After a start, `bot` shows a first full pass within a few minutes. The log has a
       `sweep` line with `full=true` and the counts.

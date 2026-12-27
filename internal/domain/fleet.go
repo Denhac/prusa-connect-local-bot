@@ -144,14 +144,13 @@ type Instruction struct {
 	Refused bool
 }
 
-// Stills fetches pictures from the printers' cameras. internal/camera
-// implements it over the Pi camera API.
+// Stills fetches pictures from the printers' cameras on the server.
+// internal/serverhttp implements it.
 type Stills interface {
-	// Has reports whether a camera is set up for the printer.
+	// Has reports whether the server has a camera for the printer.
 	Has(device string) bool
-	// Still is a JPEG from the printer's camera. Fresh asks for one taken
-	// after the request.
-	Still(ctx context.Context, device string, fresh bool) ([]byte, error)
+	// Still is the newest JPEG from the printer's camera.
+	Still(ctx context.Context, device string) ([]byte, error)
 }
 
 // The refusals a Stills answers with.
@@ -163,37 +162,6 @@ var (
 	// ErrNoPicture is a camera that has not sent a picture yet.
 	ErrNoPicture = errors.New("the camera has not sent a picture yet")
 )
-
-// CombinedStills takes pictures from a printer's own Pi when one is set up
-// for it, and from the server's camera otherwise (docs/design.md, "Camera
-// stills"). Either may be nil.
-type CombinedStills struct {
-	// Pi is the Pi camera API, which can wait for a fresh picture.
-	Pi Stills
-	// Server is the server's camera snapshots, found by the printer.
-	Server Stills
-}
-
-// Has reports whether either source has a camera for the printer.
-func (c CombinedStills) Has(device string) bool {
-	return (c.Pi != nil && c.Pi.Has(device)) || (c.Server != nil && c.Server.Has(device))
-}
-
-// Still asks the Pi first when it has the printer, then the server.
-func (c CombinedStills) Still(ctx context.Context, device string, fresh bool) ([]byte, error) {
-	if c.Pi != nil && c.Pi.Has(device) {
-		jpeg, err := c.Pi.Still(ctx, device, fresh)
-		if err == nil || c.Server == nil || !c.Server.Has(device) {
-			return jpeg, err
-		}
-	}
-
-	if c.Server != nil {
-		return c.Server.Still(ctx, device, fresh)
-	}
-
-	return nil, ErrNoCamera
-}
 
 // Chat posts into channels. internal/slack implements it.
 type Chat interface {

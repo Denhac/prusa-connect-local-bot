@@ -73,7 +73,7 @@ type oneCamera struct{}
 
 func (oneCamera) Has(device string) bool { return device == "a" }
 
-func (oneCamera) Still(context.Context, string, bool) ([]byte, error) { return []byte{0xff, 0xd8}, nil }
+func (oneCamera) Still(context.Context, string) ([]byte, error) { return []byte{0xff, 0xd8}, nil }
 
 // printing is a fleet with one printer and, optionally, a print on its bed or
 // just ended.

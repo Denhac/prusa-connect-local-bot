@@ -56,7 +56,7 @@ func (u ui) Respond(ctx context.Context, m domain.Message) error {
 // not stay at "Working on it…", and as an answer otherwise.
 func (u ui) refuse(ctx context.Context, m domain.Message) {
 	if u.gate != nil {
-		_ = u.UpdateModal(ctx, u.gate.id, domain.Modal{Title: "Printer bot", Lines: m.Lines})
+		_ = u.UpdateModal(ctx, u.gate.id, domain.Modal{Message: domain.Message{Title: "Printer bot", Lines: m.Lines}})
 
 		return
 	}
@@ -127,9 +127,9 @@ func modalView(m domain.Modal) slack.ModalViewRequest {
 		title = string(r[:maxTitle])
 	}
 
-	blocks := Render(domain.Message{
-		Lines: m.Lines, Fields: m.Fields, Cards: m.Cards, Link: m.Link, Groups: m.Groups, Buttons: m.Buttons,
-	})
+	body := m.Message
+	body.Title, body.Footer = "", "" // the window's own title, and under the inputs
+	blocks := Render(body)
 
 	for _, in := range m.Inputs {
 		var hint *slack.TextBlockObject
@@ -235,7 +235,7 @@ func cut(text string, most int) string {
 
 // working is what a submitted window shows while the bot works.
 func working() *slack.ModalViewRequest {
-	v := modalView(domain.Modal{Title: "Working", Lines: []string{"Working on it…"}})
+	v := modalView(domain.Modal{Message: domain.Message{Title: "Working", Lines: []string{"Working on it…"}}})
 
 	return &v
 }

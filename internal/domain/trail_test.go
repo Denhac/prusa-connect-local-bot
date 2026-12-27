@@ -63,6 +63,7 @@ func newTrail(t *testing.T) *trailWorld {
 	w.accounts.list = append(w.accounts.list, Account{ID: "hand1", Username: "byhand", Role: RoleOperator})
 	w.svc.st.Members["ABCD"] = &MemberRecord{Slack: "U1", AccountID: "m1", Username: "one"}
 	w.svc.st.Members["EFGH"] = &MemberRecord{Slack: "U2", AccountID: "m2", Username: "two"}
+	w.svc.publish()
 
 	tw := &trailWorld{t: t, clock: start, server: &fakeRunning{}, records: records{}}
 	tw.Trail = NewTrail(TrailConfig{

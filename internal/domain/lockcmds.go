@@ -12,10 +12,12 @@ import (
 // admin menu runs them, each opens a window with a box to tick for each
 // printer. The work is the account service's, in locks.go.
 
-// The windows' callbacks.
+// The windows' titles and callbacks.
 const (
-	lockPick   = "lock-pick"
-	unlockPick = "unlock-pick"
+	lockTitle   = "Lock printers"
+	unlockTitle = "Unlock printers"
+	lockPick    = "lock" + pickSuffix
+	unlockPick  = "unlock" + pickSuffix
 )
 
 // What every lock question says the lock does and does not do.
@@ -23,35 +25,37 @@ const lockMeans = "Only admins can use a locked printer on the printer server. E
 	"printer list until it is unlocked. A print running now goes on, and the lock does not reach the printer's " +
 	"own screen or USB stick."
 
-// lock asks to lock one printer, or opens the window to tick several.
-func (b *Bot) lock(ctx context.Context, a *AccountsService, r Request, args []string, ui UI) Message {
-	if len(args) == 0 {
-		// The window opens before anything slow: it must within a few seconds.
-		if id, err := ui.OpenModal(ctx, window("Lock printers", "Reading the printers…")); err == nil {
-			m := b.lockWindow(ctx, a, r)
-			show(ctx, ui, id, m, plainOf(m))
-
-			return Message{}
-		}
-
-		if refusal, ok := a.admin(ctx, r.User); !ok {
-			return refusal
-		}
-
-		return b.lockList(a.Locks()) // no window: the list
+// mayLock refuses a person who is not an admin, and anyone while locking is
+// off.
+func (b *Bot) mayLock(ctx context.Context, user string) (Message, bool) {
+	if refusal, ok := b.cfg.Accounts.admin(ctx, user); !ok {
+		return refusal, false
 	}
 
-	if refusal, ok := a.admin(ctx, r.User); !ok {
+	if !b.cfg.Accounts.LocksOn() {
+		return say(capitalize(errLocksOff.Error()) + "."), false
+	}
+
+	return Message{}, true
+}
+
+// lock asks to lock one printer, or opens the window to tick several.
+func (b *Bot) lock(ctx context.Context, r Request, args []string, ui UI) Message {
+	if len(args) == 0 && openPicker(ctx, ui, lockTitle, "Reading the printers…", func() Modal { return b.lockWindow(ctx, r) }) {
+		return Message{}
+	}
+
+	if refusal, ok := b.mayLock(ctx, r.User); !ok {
 		return refusal
 	}
 
-	if !a.LocksOn() {
-		return say(capitalize(errLocksOff.Error()) + ".")
+	if len(args) == 0 {
+		return b.lockList(b.cfg.Accounts.Locks()) // no window: the list
 	}
 
 	printers, err := b.printers(ctx)
 	if err != nil {
-		return say("The bot cannot read the printers right now. Try again in a moment.")
+		return say(cannotRead)
 	}
 
 	p, rest, refusal, ok := pickLeading(printers, args)
@@ -59,12 +63,11 @@ func (b *Bot) lock(ctx context.Context, a *AccountsService, r Request, args []st
 		return refusal
 	}
 
-	if l, locked := a.LockOf(p.ID); locked && !l.Lifting {
+	if l, locked := b.cfg.Accounts.LockOf(p.ID); locked && l.holds() {
 		return say(p.Label() + " is locked already, " + lockedLine(l, b.cfg.Now()) + ".")
 	}
 
 	reason := strings.Join(rest, " ")
-	token := a.ask(confirmation{op: "lock", code: p.ID, name: p.Label(), reason: reason, admin: r.User})
 
 	question := "Lock " + p.Label() + "?"
 	if reason != "" {
@@ -76,64 +79,54 @@ func (b *Bot) lock(ctx context.Context, a *AccountsService, r Request, args []st
 		lines = append(lines, p.Label()+" is printing now; that print goes on.")
 	}
 
-	return Message{
-		Lines:   lines,
-		Buttons: []Button{{Action: "lock-confirm", Value: token, Label: "Lock", Danger: true}},
-	}
+	return b.cfg.Accounts.ask(confirmation{op: "lock", code: p.ID, name: p.Label(), reason: reason, admin: r.User}, "Lock", true, lines...)
 }
 
 // lockWindow is the window that locks printers: a box for each printer that
 // is not locked, and the locked ones listed. A refusal is a window too.
-func (b *Bot) lockWindow(ctx context.Context, a *AccountsService, r Request) Modal {
-	if refusal, ok := a.admin(ctx, r.User); !ok {
-		return window("Lock printers", refusal.Lines...)
+func (b *Bot) lockWindow(ctx context.Context, r Request) Modal {
+	if refusal, ok := b.mayLock(ctx, r.User); !ok {
+		return window(lockTitle, refusal.Lines...)
 	}
 
-	if !a.LocksOn() {
-		return window("Lock printers", capitalize(errLocksOff.Error())+".")
+	printers, refusal, ok := b.named(ctx, nil)
+	if !ok {
+		return window(lockTitle, refusal.Lines...)
 	}
 
-	printers, err := b.printers(ctx)
-	if err != nil {
-		return window("Lock printers", "The bot cannot read the printers right now. Try again in a moment.")
-	}
-
-	now := b.cfg.Now()
-	locks := a.Locks()
+	locks := b.cfg.Accounts.Locks()
 
 	var (
-		choices []Choice
-		locked  []Field
+		free   []Printer
+		locked []Field
 	)
 
 	for _, p := range printers {
-		if l, ok := locks[p.ID]; ok && !l.Lifting {
-			locked = append(locked, Field{Label: p.Label(), Value: lockedLine(l, now)})
+		if l, ok := locks[p.ID]; ok && l.holds() {
+			locked = append(locked, Field{Label: p.Label(), Value: lockedLine(l, b.cfg.Now())})
 		} else {
-			choices = append(choices, Choice{Value: p.ID, Label: p.Label(), Detail: printerState(p)})
+			free = append(free, p)
 		}
 	}
 
-	m := Modal{Title: "Lock printers", Fields: locked}
+	if len(free) == 0 {
+		m := window(lockTitle, "Every printer is locked. "+SlashCommand+" unlock lets members use one again.")
+		m.Fields = locked
 
-	switch {
-	case len(printers) == 0:
-		m.Lines = []string{"The bot can see no printers."}
-	case len(choices) == 0:
-		m.Lines = []string{"Every printer is locked. " + SlashCommand + " unlock lets members use one again."}
-	default:
-		m.Lines = []string{"Choose the printers to lock.", lockMeans}
-		if len(locked) > 0 {
-			m.Lines = append(m.Lines, "Locked now:")
-		}
-
-		m.Inputs = []Input{
-			{ID: "printers", Label: "Printers to lock", Choices: choices},
-			{ID: "reason", Label: "Reason", Optional: true,
-				Hint: "Such as the class, or the maintenance being done. It is posted in #bots with the lock."},
-		}
-		m.Callback, m.Submit = lockPick, "Lock"
+		return m
 	}
+
+	m := window(lockTitle, "Choose the printers to lock.", lockMeans)
+	if len(locked) > 0 {
+		m.Lines, m.Fields = append(m.Lines, "Locked now:"), locked
+	}
+
+	m.Inputs = []Input{
+		printerBoxes("Printers to lock", free),
+		{ID: "reason", Label: "Reason", Optional: true,
+			Hint: "Such as the class, or the maintenance being done. It is posted in #bots with the lock."},
+	}
+	m.Callback, m.Submit = lockPick, "Lock"
 
 	return m
 }
@@ -153,101 +146,61 @@ func (b *Bot) lockList(locks map[string]Lock) Message {
 	return msg
 }
 
-// lockConfirm is the click on "Lock".
-func (b *Bot) lockConfirm(ctx context.Context, a *AccountsService, it Interaction, ui UI) {
-	c, ok := a.takeConfirm(it, "lock")
-	if !ok {
-		_ = ui.Respond(ctx, say("That request has expired. Run it again."))
-
-		return
-	}
-
-	if refusal, ok := a.admin(ctx, it.User); !ok {
-		_ = ui.Respond(ctx, refusal)
-
-		return
-	}
-
-	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockWait)
-	defer cancel()
-
-	line, locked := a.lockPrinter(work, it.User, c.code, c.name, c.reason)
-	_ = ui.Respond(work, say(line))
-
-	if locked {
-		b.announceLock(work, it.User, c.name, c.reason)
-	}
+// lockConfirmed locks the printer an admin was asked about.
+func (b *Bot) lockConfirmed(ctx context.Context, admin string, c confirmation) Message {
+	return say(b.lockOne(ctx, admin, Printer{ID: c.code, Name: c.name}, c.reason))
 }
 
-// lockPicked locks the printers ticked in the window. It works, and answers,
-// on a clock of its own: blocking every account takes longer than a command.
-func (b *Bot) lockPicked(ctx context.Context, a *AccountsService, it Interaction, ui UI) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockWait)
-	defer cancel()
-
-	answer := func(lines ...string) {
-		m := Modal{Title: "Lock printers", Lines: lines}
-		show(ctx, ui, it.ModalID, m, plainOf(m))
-	}
-
-	if refusal, ok := a.admin(ctx, it.User); !ok {
-		answer(refusal.Lines...)
-
-		return
-	}
-
+// lockPicked locks the printers ticked in the window.
+func (b *Bot) lockPicked(ctx context.Context, it Interaction, _ UI) Modal {
 	printers, err := b.printers(ctx)
 	if err != nil {
-		answer("The bot cannot read the printers right now. Try again in a moment.")
-
-		return
+		return window(lockTitle, cannotRead)
 	}
 
 	reason := strings.Join(strings.Fields(it.Inputs["reason"]), " ")
 
 	var lines []string
-
-	for _, p := range printers {
-		if !slices.Contains(it.Picked["printers"], p.ID) {
-			continue
-		}
-
-		line, locked := a.lockPrinter(ctx, it.User, p.ID, p.Label(), reason)
-		lines = append(lines, line)
-
-		if locked {
-			b.announceLock(ctx, it.User, p.Label(), reason)
-		}
+	for _, p := range ticked(printers, it) {
+		lines = append(lines, b.lockOne(ctx, it.User, p, reason))
 	}
 
 	if len(lines) == 0 {
 		lines = []string{"Those printers are gone. Run " + SlashCommand + " lock again."}
 	}
 
-	answer(lines...)
+	return window(lockTitle, lines...)
+}
+
+// lockOne locks a printer, and tells #bots so members know why it left their
+// printer list. It answers what to tell the admin.
+func (b *Bot) lockOne(ctx context.Context, admin string, p Printer, reason string) string {
+	answer, locked := b.cfg.Accounts.lockPrinter(ctx, admin, p.ID, p.Label(), reason)
+	if !locked {
+		return answer
+	}
+
+	line := "🔒 " + p.Label() + " is locked"
+	if reason != "" {
+		line += ": " + reason
+	}
+
+	b.announce(ctx, admin, "Locked by", line+". Only admins can use it on the printer server until it is unlocked.")
+
+	return answer
 }
 
 // unlock asks to unlock one printer, or opens the window to tick several.
-func (b *Bot) unlock(ctx context.Context, a *AccountsService, r Request, args []string, ui UI) Message {
-	if len(args) == 0 {
-		// The window opens before anything slow: it must within a few seconds.
-		if id, err := ui.OpenModal(ctx, window("Unlock printers", "Reading the locks…")); err == nil {
-			m := b.unlockWindow(ctx, a, r)
-			show(ctx, ui, id, m, plainOf(m))
-
-			return Message{}
-		}
+func (b *Bot) unlock(ctx context.Context, r Request, args []string, ui UI) Message {
+	if len(args) == 0 && openPicker(ctx, ui, unlockTitle, "Reading the locks…", func() Modal { return b.unlockWindow(ctx, r) }) {
+		return Message{}
 	}
 
-	if refusal, ok := a.admin(ctx, r.User); !ok {
+	if refusal, ok := b.mayLock(ctx, r.User); !ok {
 		return refusal
 	}
 
-	if !a.LocksOn() {
-		return say(capitalize(errLocksOff.Error()) + ".")
-	}
-
-	locks := a.Locks()
+	locks := b.cfg.Accounts.Locks()
 
 	switch {
 	case len(locks) == 0:
@@ -269,12 +222,8 @@ func (b *Bot) unlock(ctx context.Context, a *AccountsService, r Request, args []
 			"The locked printers are: "+strings.Join(names, ", ")+".")
 	}
 
-	token := a.ask(confirmation{op: "unlock", code: p.ID, name: p.Label(), admin: r.User})
-
-	return Message{
-		Lines:   []string{"Unlock " + p.Label() + "? Members can use it again at once."},
-		Buttons: []Button{{Action: "unlock-confirm", Value: token, Label: "Unlock"}},
-	}
+	return b.cfg.Accounts.ask(confirmation{op: "unlock", code: p.ID, name: p.Label(), admin: r.User}, "Unlock", false,
+		"Unlock "+p.Label()+"? Members can use it again at once.")
 }
 
 // lockedPrinters are the locked printers, by their names in the fleet now, or
@@ -306,132 +255,72 @@ func (b *Bot) lockedPrinters(ctx context.Context, locks map[string]Lock) []Print
 
 // unlockWindow is the window with a box for each locked printer. A refusal is
 // a window too.
-func (b *Bot) unlockWindow(ctx context.Context, a *AccountsService, r Request) Modal {
-	if refusal, ok := a.admin(ctx, r.User); !ok {
-		return window("Unlock printers", refusal.Lines...)
+func (b *Bot) unlockWindow(ctx context.Context, r Request) Modal {
+	if refusal, ok := b.mayLock(ctx, r.User); !ok {
+		return window(unlockTitle, refusal.Lines...)
 	}
 
-	if !a.LocksOn() {
-		return window("Unlock printers", capitalize(errLocksOff.Error())+".")
-	}
-
-	locks := a.Locks()
+	locks := b.cfg.Accounts.Locks()
 	if len(locks) == 0 {
-		return window("Unlock printers", "No printer is locked.")
+		return window(unlockTitle, "No printer is locked.")
 	}
 
-	locked := b.lockedPrinters(ctx, locks)
-
-	choices := make([]Choice, 0, len(locked))
-	for _, p := range locked {
-		choices = append(choices, Choice{Value: p.ID, Label: p.Label(), Detail: lockedLine(locks[p.ID], b.cfg.Now())})
+	boxes := printerBoxes("Locked printers", b.lockedPrinters(ctx, locks))
+	for i, c := range boxes.Choices {
+		boxes.Choices[i].Detail = lockedLine(locks[c.Value], b.cfg.Now())
 	}
 
-	return Modal{
-		Title:    "Unlock printers",
-		Lines:    []string{"Choose the printers members may use again."},
-		Inputs:   []Input{{ID: "printers", Label: "Locked printers", Choices: choices}},
-		Callback: unlockPick, Submit: "Unlock",
-	}
+	m := window(unlockTitle, "Choose the printers members may use again.")
+	m.Inputs, m.Callback, m.Submit = []Input{boxes}, unlockPick, "Unlock"
+
+	return m
 }
 
-// unlockConfirm is the click on "Unlock".
-func (b *Bot) unlockConfirm(ctx context.Context, a *AccountsService, it Interaction, ui UI) {
-	c, ok := a.takeConfirm(it, "unlock")
-	if !ok {
-		_ = ui.Respond(ctx, say("That request has expired. Run it again."))
-
-		return
-	}
-
-	if refusal, ok := a.admin(ctx, it.User); !ok {
-		_ = ui.Respond(ctx, refusal)
-
-		return
-	}
-
-	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockWait)
-	defer cancel()
-
-	line, was := a.unlockPrinter(work, it.User, c.code)
-	_ = ui.Respond(work, say(line))
-
-	if was {
-		b.announceUnlock(work, it.User, c.name, a.NeedsOf(c.code))
-	}
+// unlockConfirmed unlocks the printer an admin was asked about.
+func (b *Bot) unlockConfirmed(ctx context.Context, admin string, c confirmation) Message {
+	return say(b.unlockOne(ctx, admin, Printer{ID: c.code, Name: c.name}))
 }
 
-// unlockPicked unlocks the printers ticked in the window, on a clock of its
-// own like lockPicked.
-func (b *Bot) unlockPicked(ctx context.Context, a *AccountsService, it Interaction, ui UI) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockWait)
-	defer cancel()
-
-	answer := func(lines ...string) {
-		m := Modal{Title: "Unlock printers", Lines: lines}
-		show(ctx, ui, it.ModalID, m, plainOf(m))
-	}
-
-	if refusal, ok := a.admin(ctx, it.User); !ok {
-		answer(refusal.Lines...)
-
-		return
-	}
-
+// unlockPicked unlocks the printers ticked in the window.
+func (b *Bot) unlockPicked(ctx context.Context, it Interaction, _ UI) Modal {
 	var lines []string
-
-	for _, p := range b.lockedPrinters(ctx, a.Locks()) {
-		if !slices.Contains(it.Picked["printers"], p.ID) {
-			continue
-		}
-
-		line, was := a.unlockPrinter(ctx, it.User, p.ID)
-		lines = append(lines, line)
-
-		if was {
-			b.announceUnlock(ctx, it.User, p.Label(), a.NeedsOf(p.ID))
-		}
+	for _, p := range ticked(b.lockedPrinters(ctx, b.cfg.Accounts.Locks()), it) {
+		lines = append(lines, b.unlockOne(ctx, it.User, p))
 	}
 
 	if len(lines) == 0 {
 		lines = []string{"Those printers are not locked any more."}
 	}
 
-	answer(lines...)
+	return window(unlockTitle, lines...)
 }
 
-// announceLock tells #bots that a printer is locked, so members know why it
-// left their printer list.
-func (b *Bot) announceLock(ctx context.Context, admin, name, reason string) {
-	line := "🔒 " + name + " is locked"
-	if reason != "" {
-		line += ": " + reason
+// unlockOne unlocks a printer, and tells #bots who may use it again: every
+// member, or those with the authorization a rule asks for. It answers what to
+// tell the admin.
+func (b *Bot) unlockOne(ctx context.Context, admin string, p Printer) string {
+	answer, was := b.cfg.Accounts.unlockPrinter(ctx, admin, p.ID)
+	if !was {
+		return answer
 	}
 
-	b.announce(ctx, Message{
-		Lines:  []string{line + ". Only admins can use it on the printer server until it is unlocked."},
-		Byline: &Byline{Text: "Locked by", Who: Person{Chat: admin}},
-	})
-}
-
-// announceUnlock tells #bots that members may use a printer again: those
-// with the authorization it needs, when a rule names it.
-func (b *Bot) announceUnlock(ctx context.Context, admin, name, needs string) {
 	who := "Members"
-	if needs != "" {
+	if needs := b.cfg.Accounts.NeedsOf(p.ID); needs != "" {
 		who = "Members with " + needs
 	}
 
-	b.announce(ctx, Message{
-		Lines:  []string{"🔓 " + name + " is unlocked. " + who + " can use it again."},
-		Byline: &Byline{Text: "Unlocked by", Who: Person{Chat: admin}},
-	})
+	b.announce(ctx, admin, "Unlocked by", "🔓 "+p.Label()+" is unlocked. "+who+" can use it again.")
+
+	return answer
 }
 
-func (b *Bot) announce(ctx context.Context, m Message) {
+// announce posts a lock or an unlock in #bots, with the admin's name.
+func (b *Bot) announce(ctx context.Context, admin, did, line string) {
 	if b.cfg.Chat == nil || b.cfg.StatusChannel == "" {
 		return
 	}
+
+	m := Message{Lines: []string{line}, Byline: &Byline{Text: did, Who: Person{Chat: admin}}}
 
 	if _, err := b.cfg.Chat.Post(ctx, b.cfg.StatusChannel, m); err != nil {
 		b.cfg.Log.Warn("could not post a lock in the status channel", "error", err)

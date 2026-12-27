@@ -11,8 +11,6 @@ in the [README](../README.md#deploying), the settings are in its
   status messages, whether account features are on and why not, the last membership
   sweep, and any settings still missing.
 - **On the server:** the module's page under **Settings, Extensions** shows its state.
-  `GET /api/v1/modules/com.github.aux.denhac.prusa-connect-local-bot/status` answers
-  the same health as `bot`, as JSON. It needs a sign-in that may view the module.
 - **The log:** the module writes to the server's journal.
 
   ```shell
@@ -246,9 +244,11 @@ before.
 - It does not reach the printer itself: its screen, its USB port, or its own web page
   if PrusaLink is on there. Put a sign on the printer.
 
-**Letting one person keep it,** such as a class's teacher who is not an admin: open the
-printer in the web app, Printer tab, and lift that person's block by hand. The bot sees
-it within 5 minutes and leaves it lifted until the printer is unlocked.
+**There are no exceptions but admins.** A block lifted by hand on the printer's Printer
+tab is written again within 5 minutes. For a class whose teacher is not an admin, make
+them one for the class (`/prusaconnect admin @teacher`) and take it back after
+(`unadmin @teacher`). An admin has full control of the whole printer server, so do not
+leave it on.
 
 **How it works.** The bot writes the server's own block on that printer for each
 member account, and for any other account that is not an admin or a viewer. The web app
@@ -302,9 +302,8 @@ the module to apply it within a minute or so (**Restart** on the Extensions page
 settings that have not changed restarts nothing). Locked printers are still checked
 every 5 minutes.
 
-**Letting one person use it without the authorization:** lift their block by hand on
-the printer's Printer tab, as with a lock. The bot leaves it lifted while the rule
-names the printer. A lock on the printer blocks them again for the lock's time.
+**There are no exceptions here either.** A block lifted by hand is written again at the
+bot's next look. Someone who should use the printer needs the authorization at denhac.
 
 **A lock on such a printer** blocks everyone but admins, as any lock does. The unlock
 gives the printer back to the members who hold the authorization only, and says so.
@@ -318,8 +317,8 @@ restart.
 again, keeps its blocks: the bot leaves them as they are and `bot` says so. A rule
 naming it by name moves to the printer that now has the name.
 
-**`bot`'s Blocks line** lists every block the bot wrote, per printer and why, and the
-accounts let through by hand. It says "none" when there are none.
+**`bot`'s Blocks line** lists every block the bot wrote, per printer and why. It says
+"none" when there are none.
 
 **Who holds the authorization:**
 - A member's authorizations are read from their denhac page at `signup`, `password`,
@@ -424,21 +423,13 @@ signs in.
 - **An install comes only from a release the server lists** since beta.4: the
   `core.modules_local` folder that `deploy.sh push` fills, the modules folder's
   `index.json`, or the marketplace. `from` must name that folder.
-- **The state file has been schema 2 since 0.3.0.** Going back to a release before
-  0.3.0 is not supported.
 - **Before going back to a release before 0.15.0, unlock every printer and empty
   `printer_authorizations`, then wait until the Blocks line of `bot` says "none"** (a
-  minute after the restart). An
-  older release does not read the blocks a rule wrote, and its unlock would lift
-  none of them. Otherwise lift them by hand on each printer's Printer tab.
-- **Going back to a release before 0.14.0 forgets which members hold the
-  authorizations in `printer_authorizations`.** 0.14.0 or later learns them again at
-  each member's next check, so the daily sweep restores them within a day.
-- **Going back to a release before 0.17.0 during a print** can turn its "Uploaded by" or
-  "Print requested by" into "Started by" when it ends.
-- **Unlock every printer before going back to a release before 0.13.0.** An older
-  release keeps the locks in the state file but does not read them, so it cannot lift
-  their blocks. Otherwise lift them by hand on each printer's Printer tab.
+  minute after the restart). An older release does not read the blocks this one wrote,
+  so it cannot lift them. Otherwise lift them by hand on each printer's Printer tab.
+- **State files from before 0.15.0** are not fully read since 0.19.0. A printer that was
+  locked then keeps the blocks its lock wrote, and nothing lifts them: lift them by hand
+  on its Printer tab. A file from before 0.3.0 stops the module from starting.
 
 ## When something is wrong
 
@@ -458,11 +449,11 @@ signs in.
 | A print started at the printer's screen names nobody in #bots | the file came from a USB stick or straight to the printer's PrusaLink, it was sent over 24 hours ago, or the module or the server restarted since | nothing. If the log says "could not tell who sent a file" at the time it was sent, the reason is on that line |
 | The log says "the instruction the server names did not start this print" | a print told to start through the server never began, and its instruction turned up on a later one | nothing: the bot leaves out "Started by" for it |
 | A member says a printer is gone from their list | the printer is locked, or a rule says it needs an authorization they do not hold | `status` in #bots says when it is locked, and their `whoami` when it needs an authorization. A member just given the authorization runs `/prusaconnect refresh` |
-| A member who holds the authorization is still blocked | their page has not been read since denhac gave it, or an admin let them through by hand during a lock that is still on | they run `refresh`; `lookup` shows whether the bot records the authorization |
+| A member who holds the authorization is still blocked | their page has not been read since denhac gave it, or the printer is locked | they run `refresh`; `lookup` shows whether the bot records the authorization |
 | `bot`: a printer authorization says "applied once the sweep has read every member's page" for longer than a few minutes | the sweep is waiting on denhac, or its account list could not be read | wait for the next look; the log's `sweep` lines say why |
 | `bot`: a printer authorization says "not on the server yet" for a printer that is there | the name in `printer_authorizations` is not the printer's name on the server | use the printer's name exactly as `status` shows it, or its id |
 | `bot`: a printer authorization says "not applied yet" | the printer was added or renamed since the bot's daily look | wait for the next one, or press **Restart** on the Extensions page, which applies it about a minute later |
 | The bot stops answering after a setting was saved, and the Extensions page says the module refused its settings | a value the bot does not take, such as a `sweep_interval` under `1h`. The server saves it before the bot reads it, and does not go back to the old one | set a value it takes and save; the bot starts again on its own |
 | `lock` says the bot "could not block every account on it yet" | the server refused a block, or the account list could not be read | nothing: the bot tries again every 5 minutes. If it lasts, the log's `lock:` lines say why |
-| A member still sees a locked printer | they are an admin, a block was lifted by hand, or their account was made in the last 5 minutes | look at the printer's Printer tab in the web app |
-| A status posted in #bots has no picture of a printer, and the window does not say why | no camera on the server for that printer, and no `cameras` override | add the camera on the server |
+| A member still sees a locked printer | they are an admin, or in the last 5 minutes a block was lifted by hand or their account was made in the web app | look at the printer's Printer tab in the web app |
+| A status posted in #bots has no picture of a printer, and the window does not say why | no camera on the server for that printer | add the camera on the server |

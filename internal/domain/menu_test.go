@@ -137,7 +137,7 @@ func TestTheMenuAsksForWords(t *testing.T) {
 		return ui
 	}
 
-	if ui := run(nil, map[string]string{"who-typed": " abcd "}); fieldOf(ui.last(), "Member code") != "ABCD" || len(ui.said) != 0 {
+	if ui := run(nil, map[string]string{"who-typed": " abcd "}); fieldOf(ui.last().Message, "Member code") != "ABCD" || len(ui.said) != 0 {
 		t.Errorf("lookup by code showed %+v and said %+v", ui.last(), ui.said)
 	}
 

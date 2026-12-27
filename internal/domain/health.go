@@ -27,43 +27,40 @@ const (
 
 // SlackStatus is the Slack connection as the module last saw it.
 type SlackStatus struct {
-	State  SlackState `json:"state"`
-	Since  time.Time  `json:"since"`
-	Detail string     `json:"detail,omitempty"`
-	// Team is the workspace the bot token belongs to.
-	Team string `json:"team,omitempty"`
+	State  SlackState
+	Since  time.Time
+	Detail string
 }
 
 // NotifyStatus is how the status messages are doing.
 type NotifyStatus struct {
 	// Running is whether the module is following the event stream.
-	Running bool `json:"running"`
+	Running bool
 	// LastEvent is when the last event was applied.
-	LastEvent time.Time `json:"last_event,omitzero"`
+	LastEvent time.Time
 	// Detail says why it is not running, or what went wrong last.
-	Detail string `json:"detail,omitempty"`
+	Detail string
 }
 
-// Health is how the module itself is doing. GET /status answers it as JSON and
-// the bot command draws it.
+// Health is how the module itself is doing, for the bot command.
 type Health struct {
-	Version    string       `json:"version"`
-	SDKVersion string       `json:"sdk_version"`
-	Started    time.Time    `json:"started"`
-	Slack      SlackStatus  `json:"slack"`
-	Notify     NotifyStatus `json:"notify"`
+	Version    string
+	SDKVersion string
+	Started    time.Time
+	Slack      SlackStatus
+	Notify     NotifyStatus
 	// Accounts says whether the account features are on, or why not.
-	Accounts string `json:"accounts,omitempty"`
+	Accounts string
 	// Sweep is what the membership sweep last did, while accounts are on.
-	Sweep string `json:"sweep,omitempty"`
+	Sweep string
 	// Missing names the settings the module still needs.
-	Missing []string `json:"missing,omitempty"`
+	Missing []string
 	// Rules are the printers that need an authorization beyond an account's,
 	// as the bot applies them, while accounts are on (0.14.0).
-	Rules []RuleStatus `json:"rules,omitempty"`
+	Rules []RuleStatus
 	// Blocks are the blocks the bot wrote, per printer, for locks and rules.
 	// Nil while accounts are off; empty when there are none (0.16.0).
-	Blocks []BlockStatus `json:"blocks"`
+	Blocks []BlockStatus
 }
 
 // fleetTimeout bounds a fleet read made for a command, so an answer comes
@@ -144,7 +141,7 @@ func visible(ctx context.Context, fleet Fleet) ([]Printer, error) {
 
 	printers, err := fleet.Printers(ctx)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // the port's own error.
+		return nil, err
 	}
 
 	if printers == nil {

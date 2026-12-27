@@ -65,7 +65,7 @@ type fakeStills struct {
 
 func (s fakeStills) Has(device string) bool { _, ok := s.cameras[device]; return ok }
 
-func (s fakeStills) Still(_ context.Context, device string, _ bool) ([]byte, error) {
+func (s fakeStills) Still(_ context.Context, device string) ([]byte, error) {
 	err, ok := s.cameras[device]
 	if !ok {
 		return nil, ErrNoCamera
@@ -168,14 +168,12 @@ func text(m Message) string {
 	return strings.Join(parts, "\n")
 }
 
-// TestEveryCommandHasAHandler holds the command table and the handlers to
-// each other, so help never lists a command that does nothing.
-func TestEveryCommandHasAHandler(t *testing.T) {
-	handlers := newBot(fakeFleet{}, nil, nil).handlers()
-
+// TestEveryCommandDoesSomething holds each command in the table to a function
+// and a line of help, and each window and button to a command that takes it.
+func TestEveryCommandDoesSomething(t *testing.T) {
 	for _, c := range Commands() {
-		if _, ok := handlers[c.Name]; !ok {
-			t.Errorf("command %q has no handler", c.Name)
+		if c.run == nil {
+			t.Errorf("command %q does nothing", c.Name)
 		}
 
 		if c.Summary == "" {
@@ -183,9 +181,9 @@ func TestEveryCommandHasAHandler(t *testing.T) {
 		}
 	}
 
-	for name := range handlers {
-		if _, ok := Lookup(name); !ok {
-			t.Errorf("handler %q is not in Commands", name)
+	for _, callback := range []string{statusPick, jobsPick, lockPick, unlockPick} {
+		if c, ok := Lookup(strings.TrimSuffix(callback, pickSuffix)); !ok || c.picked == nil {
+			t.Errorf("no command takes the window %q", callback)
 		}
 	}
 }
@@ -283,8 +281,7 @@ func TestBotStatusWithoutTheFleet(t *testing.T) {
 	}
 }
 
-// TestMemberCommandsOnlyInBots keeps printer status in the members' channel
-// until phase 2 checks membership itself.
+// TestMemberCommandsOnlyInBots keeps printer status in the members' channel.
 func TestMemberCommandsOnlyInBots(t *testing.T) {
 	bot := newBot(fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S-1", Connected: true}}}, &fakeChat{}, nil)
 
@@ -443,11 +440,6 @@ func TestStatusPostedHasPictures(t *testing.T) {
 	if len(refused.uploads) != 0 || !strings.Contains(strings.Join(ui.last().Lines, " "), "Invite it with /invite") {
 		t.Errorf("a refused status was followed by %v and the window says %q", refused.uploads, ui.last().Lines)
 	}
-
-	typed := &fakeChat{}
-	if got := ask(newBot(fleet, typed, stills), Request{Channel: bots, Text: "status --here mk4s-1"}); text(got) != "\nPosted." || len(typed.uploads) != 1 {
-		t.Errorf("status --here answered %q and uploaded %v", text(got), typed.uploads)
-	}
 }
 
 // TestStatusCards draws each state, and says of the heaters only what
@@ -533,16 +525,6 @@ func TestGlanceName(t *testing.T) {
 		if got := glanceName(file); got != want {
 			t.Errorf("%s is shown as %s, want %s", file, got, want)
 		}
-	}
-}
-
-func TestStatusHere(t *testing.T) {
-	chat := &fakeChat{}
-	fleet := fakeFleet{printers: []Printer{{ID: "a", Name: "MK4S-1", Connected: true, State: "IDLE"}}}
-
-	got := ask(newBot(fleet, chat, nil), Request{Channel: bots, Text: "status --here"})
-	if text(got) != "\nPosted." || len(chat.posts) != 1 || chat.posts[0].Title != "Printers" {
-		t.Errorf("answered %q and posted %+v", text(got), chat.posts)
 	}
 }
 
@@ -645,33 +627,5 @@ func TestSpan(t *testing.T) {
 
 	if since(start, time.Time{}) != "unknown" {
 		t.Error("a zero moment is not unknown")
-	}
-}
-
-func TestCombinedStills(t *testing.T) {
-	pi := fakeStills{cameras: map[string]error{"a": nil, "b": ErrCameraBusy}}
-	server := fakeStills{cameras: map[string]error{"b": nil, "c": nil}}
-	both := CombinedStills{Pi: pi, Server: server}
-
-	for _, device := range []string{"a", "b", "c"} {
-		if !both.Has(device) {
-			t.Errorf("no camera for %s", device)
-		}
-
-		if _, err := both.Still(context.Background(), device, true); err != nil {
-			t.Errorf("%s: %v (a Pi that fails falls back to the server)", device, err)
-		}
-	}
-
-	if both.Has("d") {
-		t.Error("a camera for d")
-	}
-
-	if _, err := both.Still(context.Background(), "d", true); !errors.Is(err, ErrNoCamera) {
-		t.Errorf("d: %v", err)
-	}
-
-	if _, err := (CombinedStills{}).Still(context.Background(), "a", true); !errors.Is(err, ErrNoCamera) {
-		t.Errorf("no sources: %v", err)
 	}
 }

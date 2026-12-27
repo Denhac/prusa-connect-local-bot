@@ -22,8 +22,8 @@ import (
 	"github.com/denhac/prusa-connect-local-bot/internal/domain"
 )
 
-// Schema is the version of the file this code writes. Version 1 (0.2.x) is
-// read and turned into version 2; any other stops the start with an error.
+// Schema is the version of the file. A file of any other stops the start with
+// an error.
 const Schema = 2
 
 // FileName is the state file's name in the data directory.
@@ -98,13 +98,8 @@ func Open(dir string) (*Store, State, error) {
 		return nil, State{}, fmt.Errorf("store: %s is not valid JSON: %w", s.path, err)
 	}
 
-	switch f.Schema {
-	case 1:
-		// 0.2.x kept the status fields at the top level, beside the schema.
-		f.Status = data
-	case Schema:
-	default:
-		return nil, State{}, fmt.Errorf("%w: %s is schema %d, and this version reads 1 and %d", ErrSchema, s.path, f.Schema, Schema)
+	if f.Schema != Schema {
+		return nil, State{}, fmt.Errorf("%w: %s is schema %d, and this version reads %d", ErrSchema, s.path, f.Schema, Schema)
 	}
 
 	if len(f.Status) > 0 {
@@ -180,7 +175,7 @@ func (s *Store) write() error {
 		return fmt.Errorf("store: %w", err)
 	}
 
-	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after the rename; this only cleans up a failure.
+	defer os.Remove(tmp.Name()) // gone after the rename; this only cleans up a failure.
 
 	if _, err = tmp.Write(data); err == nil {
 		err = tmp.Sync()

@@ -21,10 +21,6 @@ type Request struct {
 	Text string
 }
 
-// handler answers one command. A handler that answers through the UI itself
-// returns an empty message.
-type handler func(ctx context.Context, r Request, args []string, ui UI) Message
-
 // BotConfig is what the command handler is built from.
 type BotConfig struct {
 	Fleet  Fleet
@@ -69,70 +65,19 @@ const (
 	jobsShown    = 10
 )
 
-// handlers is the code behind each command in Commands.
-func (b *Bot) handlers() map[string]handler {
-	plain := func(f func(context.Context, Request, []string) Message) handler {
-		return func(ctx context.Context, r Request, args []string, _ UI) Message { return f(ctx, r, args) }
-	}
-
-	return map[string]handler{
-		"help": plain(func(ctx context.Context, r Request, _ []string) Message {
-			return Help(b.cfg.Accounts != nil && b.cfg.Accounts.IsAdmin(ctx, r.User))
-		}),
-		"bot": plain(func(ctx context.Context, _ Request, _ []string) Message {
-			return BotStatus(ctx, b.cfg.Health(), b.cfg.Fleet, b.cfg.Now())
-		}),
-		"status": b.status,
-		"jobs":   b.jobs,
-		"signup": b.accounts(func(ctx context.Context, a *AccountsService, r Request, _ []string, ui UI) Message {
-			a.Signup(ctx, r, ui)
-
-			return Message{}
-		}),
-		"password": b.accounts(func(ctx context.Context, a *AccountsService, r Request, _ []string, ui UI) Message {
-			a.Password(ctx, r, ui)
-
-			return Message{}
-		}),
-		"whoami": b.accounts(func(ctx context.Context, a *AccountsService, r Request, _ []string, _ UI) Message {
-			return a.WhoAmI(ctx, r)
-		}),
-		"link": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, ui UI) Message {
-			return a.Link(ctx, r, args, ui)
-		}),
-		"suspend": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, _ UI) Message {
-			return a.Suspend(ctx, r, args)
-		}),
-		"unsuspend": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, _ UI) Message {
-			return a.Unsuspend(ctx, r, args)
-		}),
-		"lookup": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, _ UI) Message {
-			return a.Lookup(ctx, r, args)
-		}),
-		"admin": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, _ UI) Message {
-			return a.MakeAdmin(ctx, r, args)
-		}),
-		"unadmin": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, _ UI) Message {
-			return a.Unadmin(ctx, r, args)
-		}),
-		"backup": b.accounts(func(ctx context.Context, a *AccountsService, r Request, args []string, ui UI) Message {
-			return a.Backup(ctx, r, args, ui)
-		}),
-		"lock":   b.accounts(b.lock),
-		"unlock": b.accounts(b.unlock),
-	}
+// help is the list of commands, with the admin ones for an admin.
+func (b *Bot) help(ctx context.Context, r Request, _ []string, _ UI) Message {
+	return Help(b.isAdmin(ctx, r.User))
 }
 
-// accounts wraps a command of the account half, which is off without the
-// bot's sign-in.
-func (b *Bot) accounts(f func(context.Context, *AccountsService, Request, []string, UI) Message) handler {
-	return func(ctx context.Context, r Request, args []string, ui UI) Message {
-		if b.cfg.Accounts == nil {
-			return say("Account features are off: the bot has no sign-in to the printer server yet.")
-		}
+// about is how the bot itself is doing.
+func (b *Bot) about(ctx context.Context, _ Request, _ []string, _ UI) Message {
+	return BotStatus(ctx, b.cfg.Health(), b.cfg.Fleet, b.cfg.Now())
+}
 
-		return f(ctx, b.cfg.Accounts, r, args, ui)
-	}
+// isAdmin is whether the server confirms that the person is an admin now.
+func (b *Bot) isAdmin(ctx context.Context, user string) bool {
+	return b.cfg.Accounts != nil && b.cfg.Accounts.IsAdmin(ctx, user)
 }
 
 // Interact answers a click or a window's submit.
@@ -150,43 +95,64 @@ func (b *Bot) Interact(ctx context.Context, it Interaction, ui UI) {
 		b.menuRan(ctx, it, ui)
 
 		return
-	case statusPick:
-		b.statusPicked(ctx, it, ui)
+	}
 
-		return
-	case jobsPick:
-		b.jobsPicked(ctx, it, ui)
+	if a := b.cfg.Accounts; a != nil {
+		switch {
+		case it.Action == linkConfirm:
+			a.LinkConfirm(ctx, it, ui)
+
+			return
+		case it.Callback == signupName, it.Callback == signupReplace:
+			a.SignupSubmit(ctx, it, ui)
+
+			return
+		}
+	}
+
+	// Blocking every account on a printer takes longer than a command may.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockWait)
+	defer cancel()
+
+	if name, ok := strings.CutSuffix(it.Action, confirmSuffix); ok {
+		if c, known := Lookup(name); known && c.confirmed != nil && b.cfg.Accounts != nil {
+			_ = ui.Respond(ctx, b.confirmed(ctx, c, it))
+		}
 
 		return
 	}
 
-	a := b.cfg.Accounts
-	if a == nil {
-		return
+	if name, ok := strings.CutSuffix(it.Callback, pickSuffix); ok {
+		if c, known := Lookup(name); known && c.picked != nil && (b.cfg.Accounts != nil || !c.needsAccounts()) {
+			tell(ctx, ui, it.ModalID, b.picked(ctx, c, it, ui))
+		}
+	}
+}
+
+// confirmed goes on with a command after the click on its button, which must
+// be the asking admin's, in time, and they still an admin.
+func (b *Bot) confirmed(ctx context.Context, c Command, it Interaction) Message {
+	asked, ok := b.cfg.Accounts.takeConfirm(it, c.Name)
+	if !ok {
+		return say("That request has expired. Run it again.")
 	}
 
-	switch {
-	case it.Action == "lock-confirm":
-		b.lockConfirm(ctx, a, it, ui)
-	case it.Action == "unlock-confirm":
-		b.unlockConfirm(ctx, a, it, ui)
-	case it.Callback == lockPick:
-		b.lockPicked(ctx, a, it, ui)
-	case it.Callback == unlockPick:
-		b.unlockPicked(ctx, a, it, ui)
-	case it.Action == "link-confirm":
-		a.LinkConfirm(ctx, it, ui)
-	case it.Action == "suspend-confirm":
-		a.SuspendConfirm(ctx, it, ui)
-	case it.Action == "unsuspend-confirm":
-		a.UnsuspendConfirm(ctx, it, ui)
-	case it.Action == "admin-confirm":
-		a.MakeAdminConfirm(ctx, it, ui)
-	case it.Action == "unadmin-confirm":
-		a.UnadminConfirm(ctx, it, ui)
-	case it.Callback == "signup-name" || it.Callback == "signup-replace":
-		a.SignupSubmit(ctx, it, ui)
+	if refusal, ok := b.cfg.Accounts.admin(ctx, it.User); !ok {
+		return refusal
 	}
+
+	return c.confirmed(b, ctx, it.User, asked)
+}
+
+// picked answers a command's window of printers.
+func (b *Bot) picked(ctx context.Context, c Command, it Interaction, ui UI) Modal {
+	if c.Who == Admins {
+		if refusal, ok := b.cfg.Accounts.admin(ctx, it.User); !ok {
+			return window(menuTitle, refusal.Lines...)
+		}
+	}
+
+	return c.picked(b, ctx, it, ui)
 }
 
 // Handle answers one command through its UI.
@@ -217,12 +183,11 @@ func (b *Bot) answer(ctx context.Context, r Request, ui UI) Message {
 		}
 	}
 
-	run, ok := b.handlers()[c.Name]
-	if !ok {
-		return Unknown(name)
+	if c.needsAccounts() && b.cfg.Accounts == nil {
+		return say("Account features are off: the bot has no sign-in to the printer server yet.")
 	}
 
-	return run(ctx, r, args, ui)
+	return c.run(b, ctx, r, args, ui)
 }
 
 // printers reads the fleet for a command, sorted by name.
@@ -232,7 +197,7 @@ func (b *Bot) printers(ctx context.Context) ([]Printer, error) {
 
 	printers, err := b.cfg.Fleet.Printers(ctx)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // the caller says it in words.
+		return nil, err
 	}
 
 	sort.Slice(printers, func(i, j int) bool {
@@ -240,6 +205,49 @@ func (b *Bot) printers(ctx context.Context) ([]Printer, error) {
 	})
 
 	return printers, nil
+}
+
+// What a command says when the fleet does not answer, or answers with nothing.
+const (
+	cannotRead = "The bot cannot read the printers right now. Try again in a moment."
+	noPrinters = "The bot can see no printers."
+)
+
+// openPicker opens a window that says wait, at once because it must open within
+// a few seconds of the command, and then shows in it what fill answers. It is
+// false when no window can be opened.
+func openPicker(ctx context.Context, ui UI, title, wait string, fill func() Modal) bool {
+	id, err := ui.OpenModal(ctx, window(title, wait))
+	if err != nil {
+		return false
+	}
+
+	tell(ctx, ui, id, fill())
+
+	return true
+}
+
+// printerBoxes is the field with a box to tick for each printer.
+func printerBoxes(label string, printers []Printer) Input {
+	in := Input{ID: "printers", Label: label}
+	for _, p := range printers {
+		in.Choices = append(in.Choices, Choice{Value: p.ID, Label: p.Label(), Detail: printerState(p)})
+	}
+
+	return in
+}
+
+// ticked are those of some printers whose boxes were ticked, in their order.
+func ticked(printers []Printer, it Interaction) []Printer {
+	var out []Printer // a new slice: the fleet's own is never written
+
+	for _, p := range printers {
+		if slices.Contains(it.Picked["printers"], p.ID) {
+			out = append(out, p)
+		}
+	}
+
+	return out
 }
 
 // pick finds the printer a person named: by its name, its id, or the start of
@@ -273,50 +281,46 @@ func pick(printers []Printer, name string) (Printer, Message, bool) {
 	return Printer{}, say("There is no printer \""+name+"\".", "The printers are: "+strings.Join(names, ", ")+"."), false
 }
 
-// statusPick is the callback of the window that picks printers for status.
-const statusPick = "status-pick"
+// statusTitle is the title of status's windows, and statusPick the callback of
+// the one that picks printers.
+const (
+	statusTitle = "Printer status"
+	statusPick  = "status" + pickSuffix
+)
 
-// status opens a window to pick printers when typed alone. A printer's name,
-// or --here, still answers at once, for people who type them.
+// status opens a window to pick printers when typed alone. A printer's name
+// still answers at once, for people who type it, and with no window to open the
+// answer is for every printer.
 func (b *Bot) status(ctx context.Context, r Request, args []string, ui UI) Message {
-	if len(args) == 0 {
-		if msg, ok := b.statusPicker(ctx, r, ui); ok {
-			return msg
-		}
+	if len(args) == 0 && openPicker(ctx, ui, statusTitle, "Reading the printers…", func() Modal { return b.statusPicker(ctx, r) }) {
+		return Message{}
 	}
 
-	here := slices.Contains(args, "--here")
-	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--here" })
+	printers, refusal, ok := b.named(ctx, args)
+	if !ok {
+		return refusal
+	}
 
+	return b.statusOf(ctx, printers)
+}
+
+// named are the printers a typed command is about: the one its words name, or
+// all of them when it has none.
+func (b *Bot) named(ctx context.Context, args []string) ([]Printer, Message, bool) {
 	printers, err := b.printers(ctx)
-	if err != nil {
-		return say("The bot cannot read the printers right now. Try again in a moment.")
+
+	switch {
+	case err != nil:
+		return nil, say(cannotRead), false
+	case len(printers) == 0:
+		return nil, say(noPrinters), false
+	case len(args) == 0:
+		return printers, Message{}, true
 	}
 
-	if len(args) > 0 {
-		p, refusal, ok := pick(printers, strings.Join(args, " "))
-		if !ok {
-			return refusal
-		}
+	p, refusal, ok := pick(printers, strings.Join(args, " "))
 
-		printers = []Printer{p}
-	}
-
-	if len(printers) == 0 {
-		return say("The bot can see no printers.")
-	}
-
-	msg := b.statusOf(ctx, printers)
-
-	if !here || b.cfg.Chat == nil {
-		return msg
-	}
-
-	if _, err := b.cfg.Chat.Post(ctx, r.Channel, msg); err != nil {
-		return say("The bot could not post in the channel.")
-	}
-
-	return say(append([]string{"Posted."}, b.postStills(ctx, r.Channel, b.withCamera(printers))...)...)
+	return []Printer{p}, refusal, ok
 }
 
 // statusOf is the answer for some printers.
@@ -330,128 +334,81 @@ func (b *Bot) statusOf(ctx context.Context, printers []Printer) Message {
 	return msg
 }
 
-// statusPicker opens the window with a box to tick for each printer, and one
-// to post the answer, which starts ticked. It answers false when no window can
-// be opened, and status then answers for every printer instead.
-func (b *Bot) statusPicker(ctx context.Context, r Request, ui UI) (Message, bool) {
-	id, err := ui.OpenModal(ctx, Modal{Title: "Printer status", Lines: []string{"Reading the printers…"}})
-	if err != nil {
-		return Message{}, false
+// statusPicker is the window with a box for each printer, and one to post the
+// answer, which starts ticked.
+func (b *Bot) statusPicker(ctx context.Context, r Request) Modal {
+	printers, refusal, ok := b.named(ctx, nil)
+	if !ok {
+		return window(statusTitle, refusal.Lines...)
 	}
 
-	printers, err := b.printers(ctx)
+	m := window(statusTitle, "Choose the printers to look at.")
+	m.Inputs = []Input{printerBoxes("Printers", printers)}
+	m.Callback, m.Submit, m.Meta = statusPick, "Show", r.Channel
 
-	switch {
-	case err != nil:
-		_ = ui.UpdateModal(ctx, id, Modal{Title: "Printer status", Lines: []string{"The bot cannot read the printers right now. Try again in a moment."}})
-
-		return Message{}, true
-	case len(printers) == 0:
-		_ = ui.UpdateModal(ctx, id, Modal{Title: "Printer status", Lines: []string{"The bot can see no printers."}})
-
-		return Message{}, true
-	}
-
-	choices := make([]Choice, 0, len(printers))
-
-	for _, p := range printers {
-		choices = append(choices, Choice{Value: p.ID, Label: p.Label(), Detail: printerState(p)})
-	}
-
-	inputs := []Input{{ID: "printers", Label: "Printers", Choices: choices}}
 	if b.cfg.Chat != nil {
 		label := "Post the answer in #bots for everyone"
 		if len(b.withCamera(printers)) > 0 {
 			label += ", with camera pictures"
 		}
 
-		inputs = append(inputs, Input{
+		m.Inputs = append(m.Inputs, Input{
 			ID: "post", Label: "Share", Optional: true,
 			Choices: []Choice{{Value: "post", Label: label, Ticked: true}},
 		})
 	}
 
-	_ = ui.UpdateModal(ctx, id, Modal{
-		Title:  "Printer status",
-		Lines:  []string{"Choose the printers to look at."},
-		Inputs: inputs, Callback: statusPick, Submit: "Show", Meta: r.Channel,
-	})
-
-	return Message{}, true
+	return m
 }
 
 // statusPicked answers the window: the ticked printers' status, in the window
 // or posted in #bots with a picture from each one's camera.
-func (b *Bot) statusPicked(ctx context.Context, it Interaction, ui UI) {
-	answer := func(lines ...string) {
-		m := Modal{Title: "Printer status", Lines: lines}
-		show(ctx, ui, it.ModalID, m, plainOf(m))
-	}
-
+func (b *Bot) statusPicked(ctx context.Context, it Interaction, ui UI) Modal {
 	printers, err := b.printers(ctx)
 	if err != nil {
-		answer("The bot cannot read the printers right now. Try again in a moment.")
-
-		return
+		return window(statusTitle, cannotRead)
 	}
 
-	var picked []Printer // a new slice: the fleet's own is never written
-
-	for _, p := range printers {
-		if slices.Contains(it.Picked["printers"], p.ID) {
-			picked = append(picked, p)
-		}
-	}
-
-	printers = picked
+	printers = ticked(printers, it)
 	if len(printers) == 0 {
-		answer("Those printers are gone. Run " + SlashCommand + " status again.")
-
-		return
+		return window(statusTitle, "Those printers are gone. Run "+SlashCommand+" status again.")
 	}
 
 	msg := b.statusOf(ctx, printers)
 
 	if len(it.Picked["post"]) == 0 || b.cfg.Chat == nil {
-		m := Modal{Title: "Printer status", Cards: msg.Cards}
-		show(ctx, ui, it.ModalID, m, msg)
+		m := window(statusTitle)
+		m.Cards = msg.Cards
 
-		return
+		return m
 	}
 
 	// The window was opened from the status channel, and posts only there.
-	if it.Meta == "" || it.Meta != b.cfg.StatusChannel {
-		answer("The bot posts printer status only in #bots.")
-
-		return
+	if !b.inBots(it.Meta) {
+		return window(statusTitle, "The bot posts printer status only in #bots.")
 	}
 
 	if _, err := b.cfg.Chat.Post(ctx, it.Meta, msg); err != nil {
 		b.cfg.Log.Warn("could not post the status", "error", err)
 
 		if errors.Is(err, ErrNotInChannel) {
-			answer("The bot is not in #bots, so it cannot post there. Invite it with /invite and the bot's name.")
-
-			return
+			return window(statusTitle, "The bot is not in #bots, so it cannot post there. Invite it with /invite and the bot's name.")
 		}
 
-		answer("The bot could not post in #bots. Try again in a moment.")
-
-		return
+		return window(statusTitle, "The bot could not post in #bots. Try again in a moment.")
 	}
 
-	withCamera := b.withCamera(printers)
-	if len(withCamera) == 0 {
-		answer("Posted in #bots.")
+	lines := []string{"Posted in #bots."}
 
-		return
+	if withCamera := b.withCamera(printers); len(withCamera) > 0 {
+		// The pictures take a while, and the status is there already. Only the
+		// window says so: the last answer is enough for someone who closed it.
+		_ = ui.UpdateModal(ctx, it.ModalID, window(statusTitle, "Posted in #bots. Adding the camera pictures…"))
+
+		lines = append(lines, b.postStills(ctx, it.Meta, withCamera)...)
 	}
 
-	// The pictures take a while, and the status is there already. Only the
-	// window says so: the last answer is enough for someone who closed it.
-	_ = ui.UpdateModal(ctx, it.ModalID, Modal{Title: "Printer status", Lines: []string{"Posted in #bots. Adding the camera pictures…"}})
-
-	answer(append([]string{"Posted in #bots."}, b.postStills(ctx, it.Meta, withCamera)...)...)
+	return window(statusTitle, lines...)
 }
 
 // statusCard is one printer: its state, then a line each for a lock, its
@@ -528,73 +485,56 @@ func (b *Bot) whose(ctx context.Context, job string) string {
 	return by.Text + " " + name
 }
 
-// jobsPick is the callback of the window that picks printers for jobs.
-const jobsPick = "jobs-pick"
+// jobsTitle is the title of jobs' windows and answers, and jobsPick the callback
+// of the one that picks printers.
+const (
+	jobsTitle = "Last prints"
+	jobsPick  = "jobs" + pickSuffix
+)
 
 // jobs opens a window to tick printers when typed alone, even with one
-// printer. A printer's name still answers at once.
+// printer. A printer's name still answers at once, and with no window to open
+// the answer is for every printer.
 func (b *Bot) jobs(ctx context.Context, r Request, args []string, ui UI) Message {
-	printers, err := b.printers(ctx)
-	if err != nil {
-		return say("The bot cannot read the printers right now. Try again in a moment.")
+	if len(args) == 0 && openPicker(ctx, ui, jobsTitle, "Reading the printers…", func() Modal { return b.jobsPicker(ctx, r) }) {
+		return Message{}
 	}
 
-	if len(args) > 0 {
-		p, refusal, ok := pick(printers, strings.Join(args, " "))
-		if !ok {
-			return refusal
-		}
-
-		return b.jobsOf(ctx, []Printer{p})
+	printers, refusal, ok := b.named(ctx, args)
+	if !ok {
+		return refusal
 	}
 
-	if len(printers) == 0 {
-		return say("The bot can see no printers.")
+	return b.jobsOf(ctx, printers)
+}
+
+// jobsPicker is the window with a box for each printer.
+func (b *Bot) jobsPicker(ctx context.Context, r Request) Modal {
+	printers, refusal, ok := b.named(ctx, nil)
+	if !ok {
+		return window(jobsTitle, refusal.Lines...)
 	}
 
-	choices := make([]Choice, 0, len(printers))
-	for _, p := range printers {
-		choices = append(choices, Choice{Value: p.ID, Label: p.Label(), Detail: printerState(p)})
-	}
+	m := window(jobsTitle, "Choose the printers whose last prints to show.")
+	m.Inputs = []Input{printerBoxes("Printers", printers)}
+	m.Callback, m.Submit, m.Meta = jobsPick, "Show", r.Channel
 
-	_, err = ui.OpenModal(ctx, Modal{
-		Title:    "Last prints",
-		Lines:    []string{"Choose the printers whose last prints to show."},
-		Inputs:   []Input{{ID: "printers", Label: "Printers", Choices: choices}},
-		Callback: jobsPick, Submit: "Show", Meta: r.Channel,
-	})
-	if err != nil {
-		return b.jobsOf(ctx, printers) // no window: every printer, as before
-	}
-
-	return Message{}
+	return m
 }
 
 // jobsPicked shows the ticked printers' last prints in the window.
-func (b *Bot) jobsPicked(ctx context.Context, it Interaction, ui UI) {
+func (b *Bot) jobsPicked(ctx context.Context, it Interaction, _ UI) Modal {
 	printers, err := b.printers(ctx)
 	if err != nil {
-		m := Modal{Title: "Last prints", Lines: []string{"The bot cannot read the printers right now. Try again in a moment."}}
-		show(ctx, ui, it.ModalID, m, plainOf(m))
-
-		return
+		return window(jobsTitle, cannotRead)
 	}
 
-	var picked []Printer // a new slice: the fleet's own is never written
-
-	for _, p := range printers {
-		if slices.Contains(it.Picked["printers"], p.ID) {
-			picked = append(picked, p)
-		}
+	printers = ticked(printers, it)
+	if len(printers) == 0 {
+		return window(jobsTitle, "Those printers are gone. Run "+SlashCommand+" jobs again.")
 	}
 
-	msg := say("Those printers are gone. Run " + SlashCommand + " jobs again.")
-	if len(picked) > 0 {
-		msg = b.jobsOf(ctx, picked)
-	}
-
-	m := Modal{Title: "Last prints", Lines: msg.Lines}
-	show(ctx, ui, it.ModalID, m, msg)
+	return window(jobsTitle, b.jobsOf(ctx, printers).Lines...)
 }
 
 // jobsOf is the last prints of some printers, newest first.
@@ -638,7 +578,7 @@ func (b *Bot) jobsOf(ctx context.Context, printers []Printer) Message {
 
 	sort.Slice(all, func(i, j int) bool { return all[i].job.Ended.After(all[j].job.Ended) })
 
-	msg := Message{Title: "Last prints"}
+	msg := Message{Title: jobsTitle}
 
 	for _, e := range all[:min(len(all), jobsShown)] {
 		line := outcomeIcon(e.job.Outcome) + " " + e.printer + " · " + fileName(e.job)
@@ -675,8 +615,8 @@ func (b *Bot) withCamera(printers []Printer) []Printer {
 
 // postStills posts a picture from each printer's camera in the channel, in
 // the printers' order, and answers a line for each one it could not post. The
-// cameras are asked all at once, because one can take 10 s over a fresh
-// picture, and stillTimeout bounds them all together.
+// cameras are asked all at once, so a slow one holds up the rest less, and
+// stillTimeout bounds them all together.
 func (b *Bot) postStills(ctx context.Context, channel string, printers []Printer) []string {
 	ctx, cancel := context.WithTimeout(ctx, stillTimeout)
 	defer cancel()
@@ -692,7 +632,7 @@ func (b *Bot) postStills(ctx context.Context, channel string, printers []Printer
 		taken[i] = make(chan still, 1)
 
 		go func() {
-			jpeg, err := b.cfg.Stills.Still(ctx, p.ID, true)
+			jpeg, err := b.cfg.Stills.Still(ctx, p.ID)
 			taken[i] <- still{jpeg, err}
 		}()
 	}

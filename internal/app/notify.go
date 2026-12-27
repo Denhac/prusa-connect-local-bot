@@ -327,31 +327,12 @@ func (l *notifyLoop) who(ctx context.Context, known *domain.Known, job domain.Jo
 	ctx, cancel := context.WithTimeout(ctx, whoTimeout)
 	defer cancel()
 
-	type answer struct {
-		who    *domain.Person
-		credit domain.Credit
-		err    error
+	who, credit, err := l.trail.Who(ctx, known, job)
+	if err != nil {
+		l.log.Warn("could not tell who started a print", "command", job.CommandID, "error", err)
 	}
 
-	got := make(chan answer, 1)
-
-	go func() {
-		who, credit, err := l.trail.Who(ctx, known, job)
-		got <- answer{who, credit, err}
-	}()
-
-	select {
-	case a := <-got:
-		if a.err != nil {
-			l.log.Warn("could not tell who started a print", "command", job.CommandID, "error", a.err)
-		}
-
-		return a.who, a.credit
-	case <-ctx.Done():
-		l.log.Warn("could not tell in time who started a print", "command", job.CommandID)
-
-		return nil, domain.CreditStarted
-	}
+	return who, credit
 }
 
 // announce posts that the module started, when that is news.
@@ -499,7 +480,7 @@ func (l *notifyLoop) still(ctx context.Context, device string, thread store.Thre
 	ctx, cancel := context.WithTimeout(ctx, stillTimeout)
 	defer cancel()
 
-	jpeg, err := l.stills.Still(ctx, device, false)
+	jpeg, err := l.stills.Still(ctx, device)
 	if err != nil {
 		l.log.Info("no still for a status message", "device", device, "error", err)
 

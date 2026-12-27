@@ -17,21 +17,13 @@ type UI interface {
 	DM(ctx context.Context, m Message) error
 }
 
-// Modal is a window over the chat. A password is shown only in one, because
-// a window is never kept in any history.
+// Modal is a window over the chat: a message, and the fields to fill in under
+// it. A password is shown only in one, because a window is never kept in any
+// history.
 type Modal struct {
-	// Title is short: Slack takes at most 24 characters.
-	Title  string
-	Lines  []string
-	Fields []Field
-	Cards  []Card
-	// Link is an address drawn as a link after the fields, if any.
-	Link string
-	// Groups, Buttons and Footer are drawn as a message's are. A click on a
-	// button in a window answers in that window.
-	Groups  []Group
-	Buttons []Button
-	Footer  string
+	// Message is what the window says. Its title is short: Slack takes at most
+	// 24 characters. A click on a button in a window answers in that window.
+	Message
 	// Inputs are the fields, in order.
 	Inputs []Input
 	// Callback names what a submit is for. Empty is a window with no submit,

@@ -32,8 +32,7 @@ var stdlibOnly = map[string][]string{
 	"internal/domain":     {},
 	"internal/secret":     {},
 	"internal/settings":   {"internal/secret", "internal/verify"},
-	"internal/routes":     {"internal/domain"},
-	"internal/camera":     {"internal/domain"},
+	"internal/routes":     {},
 	"internal/store":      {"internal/domain"},
 	"internal/auditlog":   {},
 	"internal/serverhttp": {"internal/domain", "internal/secret"},
@@ -54,7 +53,7 @@ func TestImports(t *testing.T) {
 
 		pkg, importErr := build.ImportDir(dir, 0)
 		if importErr != nil {
-			return nil //nolint:nilerr // a directory with no Go files, such as testdata
+			return nil // a directory with no Go files, such as testdata
 		}
 
 		rel, _ := filepath.Rel(root, dir)

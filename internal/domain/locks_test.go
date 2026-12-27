@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -267,29 +268,24 @@ func TestALockKeepsInStepWithTheAccounts(t *testing.T) {
 	}
 }
 
-// TestABlockLiftedByHandStaysLifted is how one person, such as a class's
-// teacher, keeps a locked printer: an admin lifts their block on the server.
-// A server that lost every block at once gets them written again.
-func TestABlockLiftedByHandStaysLifted(t *testing.T) {
+// TestABlockLiftedByHandIsWrittenAgain keeps a locked printer for admins alone,
+// whether an admin lifted one block on the server or the server lost them all.
+func TestABlockLiftedByHandIsWrittenAgain(t *testing.T) {
 	lw := newLockWorld(t)
 	lw.confirm(t, "UADMIN", "lock MK4S Blue")
 
 	delete(lw.blocks.on[blue], "acct-ABCD")
-	lw.svc.KeepBlocks(context.Background())
+	lw.svc.KeepLocked(context.Background())
 
-	if lw.blocks.on[blue]["acct-ABCD"] {
-		t.Fatal("the bot wrote again a block an admin lifted by hand")
-	}
-
-	if l, b := lw.saved.Locks[blue], lw.saved.Blocks[blue].Blocked; l.Allowed["acct-ABCD"] != "abcd" || b["acct-ABCD"] != "" {
-		t.Errorf("blocked %v, the lock allows %v", b, l.Allowed)
+	if b := lw.blocks.blocked(blue); !slices.Equal(b, lockedOut) {
+		t.Errorf("after one was lifted by hand the printer blocks %v, want %v", b, lockedOut)
 	}
 
 	lw.blocks.on[blue] = map[string]bool{}
-	lw.svc.KeepBlocks(context.Background())
+	lw.svc.KeepLocked(context.Background())
 
-	if b := lw.blocks.blocked(blue); !slices.Equal(b, []string{"acct-EFGH", "x1"}) {
-		t.Errorf("after the server lost every block, it blocks %v; want them written again, and the lifted one left", b)
+	if b := lw.blocks.blocked(blue); !slices.Equal(b, lockedOut) {
+		t.Errorf("after the server lost every block it blocks %v, want %v", b, lockedOut)
 	}
 
 	lw.confirm(t, "UADMIN", "unlock MK4S Blue")
@@ -299,20 +295,73 @@ func TestABlockLiftedByHandStaysLifted(t *testing.T) {
 	}
 }
 
-// TestALockFinishesWhatACrashCutShort takes in the blocks a crash left
-// written and not recorded, and finishes an unlock.
+// slowBlocks is a server that holds every read until released.
+type slowBlocks struct {
+	*fakeBlocks
+	asked, release chan struct{}
+}
+
+func (s slowBlocks) Blocked(ctx context.Context, printer string) ([]string, error) {
+	s.asked <- struct{}{}
+	<-s.release
+
+	return s.fakeBlocks.Blocked(ctx, printer)
+}
+
+// TestReadersDoNotWaitForALock opens the menu, shows the locks and names a
+// person while the bot is still waiting for the server over a lock.
+func TestReadersDoNotWaitForALock(t *testing.T) {
+	lw := newLockWorld(t)
+	lw.confirm(t, "UADMIN", "lock MK4S Blue")
+
+	slow := slowBlocks{lw.blocks, make(chan struct{}), make(chan struct{})}
+	lw.svc.cfg.Blocks = slow
+	kept := make(chan struct{})
+
+	go func() {
+		lw.svc.KeepLocked(context.Background())
+		close(kept)
+	}()
+
+	<-slow.asked // the writer's lock is held from here until the release
+
+	read := make(chan string, 1)
+
+	go func() {
+		ui := &fakeUI{}
+		lw.bot.Handle(context.Background(), Request{User: "UADMIN", Text: ""}, ui)
+		_, locked := lw.svc.LockOf(blue)
+		who, _ := lw.svc.PersonOf("acct-ABCD")
+		read <- fmt.Sprintf("%d windows, locked %v, %s", len(ui.modals), locked, who.Chat)
+	}()
+
+	select {
+	case got := <-read:
+		if want := "1 windows, locked true, U-ABCD"; got != want {
+			t.Errorf("read %q, want %q", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a reader waited for the writer's lock")
+	}
+
+	close(slow.release)
+	<-kept
+}
+
+// TestALockFinishesWhatACrashCutShort writes the blocks a crash left recorded
+// and not written, and finishes an unlock.
 func TestALockFinishesWhatACrashCutShort(t *testing.T) {
 	lw := newLockWorld(t)
 
-	// Written before the crash, not yet recorded as the bot's.
+	// Recorded before the crash, and only one of the two written.
 	lw.svc.st.Locks[blue] = &Lock{Name: "MK4S Blue", By: "UADMIN", At: start}
-	lw.svc.st.Blocks[blue] = &PrinterBlocks{Writing: map[string]string{"x1": "drift", "acct-ABCD": "abcd"}}
+	lw.svc.st.Blocks[blue] = &PrinterBlocks{Blocked: map[string]string{"x1": "drift", "acct-ABCD": "abcd"}}
 	lw.blocks.on[blue] = map[string]bool{"x1": true}
 
 	lw.svc.KeepBlocks(context.Background())
 
 	l, pb := lw.saved.Locks[blue], lw.saved.Blocks[blue]
-	if pb.Blocked["x1"] != "drift" || len(pb.Writing) != 0 || !slices.Equal(lw.blocks.blocked(blue), lockedOut) {
+	if pb.Blocked["x1"] != "drift" || !slices.Equal(lw.blocks.blocked(blue), lockedOut) {
 		t.Fatalf("after the look: %+v, the printer blocks %v", pb, lw.blocks.blocked(blue))
 	}
 

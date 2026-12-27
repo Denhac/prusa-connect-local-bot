@@ -86,7 +86,7 @@ func TestSignupAndRefreshApplyAtOnce(t *testing.T) {
 	}
 
 	got := ask(lw.bot, Request{User: "U3", Text: "whoami"})
-	if v := fieldOf(Modal{Fields: got.Fields}, multi); !strings.HasPrefix(v, "no, so you cannot use XL. Once denhac gives it to you, run /prusaconnect refresh") {
+	if v := fieldOf(got, multi); !strings.HasPrefix(v, "no, so you cannot use XL. Once denhac gives it to you, run /prusaconnect refresh") {
 		t.Errorf("whoami says %q", v)
 	}
 
@@ -97,7 +97,7 @@ func TestSignupAndRefreshApplyAtOnce(t *testing.T) {
 		t.Errorf("refresh did not let the new holder through: %v", lw.blocks.blocked(xl))
 	}
 
-	if v := fieldOf(Modal{Fields: got.Fields}, multi); v != "yes, for XL" {
+	if v := fieldOf(got, multi); v != "yes, for XL" {
 		t.Errorf("refresh says %q", v)
 	}
 }
@@ -120,12 +120,10 @@ func TestALostAuthorizationIsBlockedAgain(t *testing.T) {
 	}
 }
 
-// TestALockOnARuledPrinter blocks the holders too while XL is locked. The
-// unlock gives it back to the holders alone, and an account an admin let
-// through during the lock is blocked again by the rule.
+// TestALockOnARuledPrinter blocks the holders too while XL is locked, and the
+// unlock gives it back to the holders alone.
 func TestALockOnARuledPrinter(t *testing.T) {
 	lw := newRuleWorld(t)
-	ctx := context.Background()
 	lw.sweep(t, time.Hour)
 
 	if got := lw.confirm(t, "UADMIN", "lock XL class"); !strings.Contains(got, "3 accounts blocked") {
@@ -136,21 +134,13 @@ func TestALockOnARuledPrinter(t *testing.T) {
 		t.Fatalf("locked, XL blocks %v, want %v", b, lockedOut)
 	}
 
-	// The teacher, EFGH, is let through for the class by hand.
-	delete(lw.blocks.on[xl], "acct-EFGH")
-	lw.svc.KeepBlocks(ctx)
-
-	if lw.blocks.on[xl]["acct-EFGH"] || lw.svc.st.Locks[xl].Allowed["acct-EFGH"] == "" {
-		t.Fatalf("a block lifted by hand during the lock: XL blocks %v", lw.blocks.blocked(xl))
-	}
-
 	got := lw.confirm(t, "UADMIN", "unlock XL")
 	if !strings.Contains(got, "Members with "+multi+" can use it again") {
 		t.Errorf("the unlock said %q", got)
 	}
 
 	if b := lw.blocks.blocked(xl); !slices.Equal(b, ruledOut) {
-		t.Errorf("after the unlock XL blocks %v, want %v: the holder through, the class's exception over", b, ruledOut)
+		t.Errorf("after the unlock XL blocks %v, want %v", b, ruledOut)
 	}
 
 	if post := text(lw.chat.posts[len(lw.chat.posts)-1]); !strings.Contains(post, "Members with "+multi+" can use it again") {
@@ -162,10 +152,10 @@ func TestALockOnARuledPrinter(t *testing.T) {
 	}
 }
 
-// TestAnExceptionByHandUnderARule lets one account keep a ruled printer when
-// an admin lifts its block by hand, while the rule names the printer. Taking
-// the rule away lifts every block the bot wrote for it.
-func TestAnExceptionByHandUnderARule(t *testing.T) {
+// TestARuleHasNoExceptions writes again a block an admin lifted by hand, and
+// blocks nobody new on an account list it cannot trust. Taking the rule away
+// lifts every block the bot wrote for it.
+func TestARuleHasNoExceptions(t *testing.T) {
 	lw := newRuleWorld(t)
 	ctx := context.Background()
 	lw.sweep(t, time.Hour)
@@ -173,8 +163,8 @@ func TestAnExceptionByHandUnderARule(t *testing.T) {
 	delete(lw.blocks.on[xl], "x1")
 	lw.svc.KeepBlocks(ctx)
 
-	if lw.blocks.on[xl]["x1"] || lw.saved.Blocks[xl].Excepted["x1"] != "drift" {
-		t.Fatalf("a block lifted by hand was written again: %v, %+v", lw.blocks.blocked(xl), lw.saved.Blocks[xl])
+	if b := lw.blocks.blocked(xl); !slices.Equal(b, ruledOut) {
+		t.Fatalf("after one was lifted by hand XL blocks %v, want %v", b, ruledOut)
 	}
 
 	// An account list without the bot's own blocks no one: not even a new
@@ -183,14 +173,14 @@ func TestAnExceptionByHandUnderARule(t *testing.T) {
 	lw.accounts.list = append(lw.accounts.list, Account{ID: "x3", Username: "another", Role: RoleOperator})
 	lw.svc.KeepBlocks(ctx)
 
-	if b := lw.blocks.blocked(xl); !slices.Equal(b, []string{"acct-EFGH"}) {
+	if b := lw.blocks.blocked(xl); !slices.Equal(b, ruledOut) {
 		t.Fatalf("with an untrusted account list XL blocks %v", b)
 	}
 
 	lw.accounts.list = append(lw.accounts.list, Account{ID: "bot", Username: "slackbot", Role: RoleAdmin})
 	lw.svc.KeepBlocks(ctx)
 
-	if b := lw.blocks.blocked(xl); !slices.Equal(b, []string{"acct-EFGH", "x3"}) {
+	if b := lw.blocks.blocked(xl); !slices.Equal(b, []string{"acct-EFGH", "x1", "x3"}) {
 		t.Fatalf("trusted again, XL blocks %v", b)
 	}
 
@@ -259,27 +249,6 @@ func TestARuleStaysPinnedToItsPrinter(t *testing.T) {
 
 	if pb := lw.saved.Blocks[xl]; pb.Gone || !slices.Equal(lw.blocks.blocked(xl), ruledOut) {
 		t.Errorf("back on the list: %+v, XL blocks %v", pb, lw.blocks.blocked(xl))
-	}
-}
-
-// TestLockBlocksFromBeforeAreMoved reads a lock as 0.13.0 and 0.14.0 kept it,
-// with its blocks on the lock, into the printer's record.
-func TestLockBlocksFromBeforeAreMoved(t *testing.T) {
-	w := newWorld(t)
-	old := MembersState{Locks: map[string]*Lock{blue: {
-		Name: "MK4S Blue", By: "UADMIN", At: start,
-		Blocked: map[string]string{"x1": "drift"}, Writing: map[string]string{"acct-ABCD": "abcd"},
-	}}}
-
-	svc := NewAccountsService(w.svc.cfg, old)
-
-	pb := svc.st.Blocks[blue]
-	if pb == nil || pb.Blocked["x1"] != "drift" || pb.Writing["acct-ABCD"] != "abcd" || pb.Name != "MK4S Blue" {
-		t.Fatalf("the printer's record is %+v", pb)
-	}
-
-	if l := svc.st.Locks[blue]; l.Blocked != nil || l.Writing != nil || l.Reason != "" || l.By != "UADMIN" {
-		t.Errorf("the lock is %+v", l)
 	}
 }
 
@@ -419,61 +388,19 @@ func TestAPassThatReadNobodyOpensNoRule(t *testing.T) {
 	}
 }
 
-// TestAHandLiftKeepsTheReasonItWasLiftedFor files a block lifted by hand
-// under the reason in force then, even when a lock or an unlock comes before
-// the bot's next look.
-func TestAHandLiftKeepsTheReasonItWasLiftedFor(t *testing.T) {
-	t.Run("lifted for the rule, then locked", func(t *testing.T) {
-		lw := enforcedWorld(t)
-		delete(lw.blocks.on[xl], "x1") // the bot has not looked since
-
-		lw.confirm(t, "UADMIN", "lock XL")
-
-		if !lw.blocks.on[xl]["x1"] || lw.saved.Locks[xl].Allowed["x1"] != "" || lw.saved.Blocks[xl].Excepted["x1"] == "" {
-			t.Fatalf("locked: XL blocks %v, lock allows %v, rule excepts %v",
-				lw.blocks.blocked(xl), lw.saved.Locks[xl].Allowed, lw.saved.Blocks[xl].Excepted)
-		}
-
-		lw.confirm(t, "UADMIN", "unlock XL")
-
-		if lw.blocks.on[xl]["x1"] {
-			t.Errorf("after the unlock the rule's exception is gone: XL blocks %v", lw.blocks.blocked(xl))
-		}
-	})
-
-	t.Run("lifted during the lock, then unlocked", func(t *testing.T) {
-		lw := enforcedWorld(t)
-		lw.confirm(t, "UADMIN", "lock XL")
-		delete(lw.blocks.on[xl], "acct-EFGH") // the bot has not looked since
-
-		lw.confirm(t, "UADMIN", "unlock XL")
-
-		if !lw.blocks.on[xl]["acct-EFGH"] || lw.saved.Blocks[xl].Excepted["acct-EFGH"] != "" {
-			t.Errorf("the lock's exception outlived the lock: XL blocks %v, rule excepts %v",
-				lw.blocks.blocked(xl), lw.saved.Blocks[xl].Excepted)
-		}
-	})
-}
-
-// TestAWriteThatFailsAfterLandingIsTakenIn keeps a failed write under
-// writing, so the next look takes it for the bot's own, and removing the rule
-// lifts it.
-func TestAWriteThatFailsAfterLandingIsTakenIn(t *testing.T) {
+// TestAWriteThatFailsAfterLandingIsTheBots records a block before it is
+// written, so one whose call failed after it landed is still the bot's, and
+// removing the rule lifts it.
+func TestAWriteThatFailsAfterLandingIsTheBots(t *testing.T) {
 	lw := newRuleWorld(t)
 	lw.blocks.landsThenFails = map[string]bool{"x1": true}
 	lw.sweep(t, time.Hour)
 
-	if pb := lw.svc.st.Blocks[xl]; pb.Blocked["x1"] != "" || pb.Writing["x1"] != "drift" {
+	if pb := lw.saved.Blocks[xl]; pb.Blocked["x1"] != "drift" {
 		t.Fatalf("after a failed write: %+v", pb)
 	}
 
 	lw.blocks.landsThenFails = nil
-	lw.svc.KeepBlocks(context.Background())
-
-	if pb := lw.svc.st.Blocks[xl]; pb.Blocked["x1"] != "drift" || len(pb.Writing) != 0 {
-		t.Fatalf("the next look did not take it in: %+v", pb)
-	}
-
 	lw.svc.cfg.PrinterRules = nil
 	lw.svc.KeepBlocks(context.Background())
 

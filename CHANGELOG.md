@@ -4,6 +4,32 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.19.0 - 2026-12-26
+
+Less to maintain: about 750 fewer lines of code, and a design document less than half as
+long.
+
+- **A block has no exceptions.** Until now, a block an admin lifted by hand on a printer's
+  Printer tab let that person keep the printer. The bot now writes it again: within 5
+  minutes on a locked printer, and at its next look on one that needs an authorization.
+  For a class whose teacher is not an admin, use `admin @teacher` and `unadmin` after.
+- **The menu no longer waits while the bot is busy with the printer server,** such as
+  while it writes a lock's blocks. Neither do `help` and the names in start posts.
+- **The `cameras` setting is gone,** with the way to read a camera Pi directly. Pictures
+  come from the printer server's cameras, as they did with the setting empty. The server
+  drops the stored value at the update.
+- **`GET /status` is gone.** `/prusaconnect bot` shows the same. The page `link` opens
+  stays.
+- `status --here` is gone. The window's box posts the status in #bots.
+- `jobs` alone opens its window at once and then fills it in, as `status` does.
+- An answer that could not be shown in its window, because it was closed, now comes with
+  the window's title.
+- State files from before 0.15.0 are no longer fully read; docs/operations.md, "Updating
+  and going back", says what that means for an old backup.
+
+**Before this update,** wait until no printer is being locked or unlocked, and look at
+`bot`: accounts "let through by hand" on its Blocks line lose the printer.
+
 ## 0.18.2 - 2026-12-25
 
 - **`backup` waits for a long backup.** A server that keeps a week of print history needs

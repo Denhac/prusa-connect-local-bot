@@ -58,34 +58,6 @@ func TestEmptyThenSaved(t *testing.T) {
 	}
 }
 
-// TestReadsSchema1 is the file 0.2.x wrote, as found on the test server.
-func TestReadsSchema1(t *testing.T) {
-	dir := t.TempDir()
-	old := `{"schema": 1, "version": "0.2.1", "last_alive": "2026-11-25T20:21:46Z",
-		"last_applied": "2026-11-25T20:21:46Z", "threads": {"job/9": {"channel": "C1", "ts": "5.6"}}, "notify": {}}`
-
-	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(old), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	s, st, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if st.Status.Version != "0.2.1" || st.Status.Threads["job/9"].TS != "5.6" || st.Status.LastAlive.IsZero() {
-		t.Errorf("schema 1 read as %+v", st.Status)
-	}
-
-	if err := s.SaveAccounts(domain.MembersState{}); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, again, err := Open(dir); err != nil || again.Status.Threads["job/9"].TS != "5.6" {
-		t.Errorf("after the first save, the status is %+v (%v)", again.Status, err)
-	}
-}
-
 func TestRefusesAnotherSchema(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema":99}`), 0o600); err != nil {

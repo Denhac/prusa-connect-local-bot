@@ -392,10 +392,6 @@ func BlocksLine(blocks []BlockStatus) string {
 			part += " (" + strings.Join(why, ", ") + ")"
 		}
 
-		if b.Excepted > 0 {
-			part += ", " + count(b.Excepted, "account") + " let through by hand"
-		}
-
 		if b.Gone {
 			part += ", not on the server's list for the bot"
 		}

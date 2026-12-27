@@ -210,7 +210,7 @@ func TestRunStopsOnARefusedToken(t *testing.T) {
 
 func TestModalView(t *testing.T) {
 	v := modalView(domain.Modal{
-		Title: "A title that is far too long for Slack", Lines: []string{"Pick one."},
+		Message:  domain.Message{Title: "A title that is far too long for Slack", Lines: []string{"Pick one."}},
 		Inputs:   []domain.Input{{ID: "username", Label: "Username", Initial: "example.user-2"}},
 		Callback: "signup-name", Submit: "Create", Meta: `{"code":"ABCD"}`,
 	})
@@ -228,12 +228,12 @@ func TestModalView(t *testing.T) {
 		t.Errorf("the input went out as %s", encoded)
 	}
 
-	cards, _ := json.Marshal(modalView(domain.Modal{Cards: []domain.Card{{Icon: "🟢", Title: "XL", State: "Idle"}}}))
+	cards, _ := json.Marshal(modalView(domain.Modal{Message: domain.Message{Cards: []domain.Card{{Icon: "🟢", Title: "XL", State: "Idle"}}}}))
 	if !strings.Contains(string(cards), `"text":"XL","style":{"bold":true}`) {
 		t.Errorf("a window's card went out as %s", cards)
 	}
 
-	if bare := modalView(domain.Modal{Title: "Done", Lines: []string{"x"}}); bare.Submit != nil {
+	if bare := modalView(domain.Modal{Message: domain.Message{Title: "Done", Lines: []string{"x"}}}); bare.Submit != nil {
 		t.Error("a window with no callback has a submit button")
 	}
 }
@@ -243,7 +243,7 @@ func TestModalView(t *testing.T) {
 func TestModalChoices(t *testing.T) {
 	few := []domain.Choice{{Value: "a", Label: "MK4S-1", Detail: "printing"}, {Value: "b", Label: "XL"}}
 
-	encoded, err := json.Marshal(modalView(domain.Modal{Title: "Printer status", Inputs: []domain.Input{
+	encoded, err := json.Marshal(modalView(domain.Modal{Message: domain.Message{Title: "Printer status"}, Inputs: []domain.Input{
 		{ID: "printers", Label: "Printers", Choices: few},
 		{ID: "post", Label: "Share", Optional: true, Choices: []domain.Choice{{Value: "post", Label: "Post it", Ticked: true}}},
 	}}))
@@ -299,13 +299,16 @@ func TestModalPicksOne(t *testing.T) {
 	few := []domain.Choice{{Value: "status", Label: "status", Detail: "Choose printers."}, {Value: "bot", Label: "bot"}}
 
 	encoded, err := json.Marshal(modalView(domain.Modal{
-		Title: "Printer bot", Callback: "menu", Submit: "Next", Footer: "Or type it.",
+		Message: domain.Message{
+			Title: "Printer bot", Footer: "Or type it.",
+			Groups:  []domain.Group{{Heading: "Admins", Items: []domain.Item{{Code: "/prusaconnect lookup", Text: "Look up."}}}},
+			Buttons: []domain.Button{{Action: "suspend-confirm", Value: "tok", Label: "Suspend"}},
+		},
+		Callback: "menu", Submit: "Next",
 		Inputs: []domain.Input{
 			{ID: "command", Label: "Command", Choices: few, One: true},
 			{ID: "who", Label: "Who", Person: true, Optional: true},
 		},
-		Groups:  []domain.Group{{Heading: "Admins", Items: []domain.Item{{Code: "/prusaconnect lookup", Text: "Look up."}}}},
-		Buttons: []domain.Button{{Action: "suspend-confirm", Value: "tok", Label: "Suspend"}},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +334,7 @@ func TestModalPicksOne(t *testing.T) {
 		t.Errorf("12 choices of one went out as %s", encoded)
 	}
 
-	if v := modalView(domain.Modal{Title: "Done", Callback: "menu-answer"}); v.Submit != nil {
+	if v := modalView(domain.Modal{Message: domain.Message{Title: "Done"}, Callback: "menu-answer"}); v.Submit != nil {
 		t.Errorf("a window with no submit label has a submit: %+v", v.Submit)
 	}
 }

@@ -329,6 +329,10 @@ func TestSweepNeedsATrustedAccountList(t *testing.T) {
 				t.Errorf("%+v; the record is %+v", res, w.svc.st.Members["ABCD"])
 			}
 
+			if got := w.svc.SweepStatus(); !strings.Contains(got, "cannot read the accounts") {
+				t.Errorf("bot does not say what went wrong: %q", got)
+			}
+
 			if res := w.sweep(t, 2*time.Hour); !res.Full {
 				t.Errorf("the next look is not a full pass: %+v", res)
 			}
@@ -434,7 +438,7 @@ func TestUnsuspendKeepsTheSuspensionUntilTheAccountIsOn(t *testing.T) {
 	ask := func() *fakeUI {
 		msg := w.svc.Unsuspend(context.Background(), Request{User: "UADMIN"}, []string{"abcd"})
 		ui := &fakeUI{}
-		w.svc.UnsuspendConfirm(context.Background(), Interaction{User: "UADMIN", Value: msg.Buttons[0].Value}, ui)
+		w.click("UADMIN", msg, ui)
 
 		return ui
 	}

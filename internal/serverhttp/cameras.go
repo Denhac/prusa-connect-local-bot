@@ -46,16 +46,16 @@ func (c *Cameras) Has(device string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	name, _ := c.camera(ctx, device, false)
+	name, _ := c.camera(ctx, device)
 
 	return name != ""
 }
 
 // camera is the server's camera for a printer, reading the list when it is
-// old or when fresh asks.
-func (c *Cameras) camera(ctx context.Context, device string, fresh bool) (string, error) {
+// old.
+func (c *Cameras) camera(ctx context.Context, device string) (string, error) {
 	c.mu.Lock()
-	old := fresh || c.now().Sub(c.fetched) > listFor
+	old := c.now().Sub(c.fetched) > listFor
 	c.mu.Unlock()
 
 	if old {
@@ -112,10 +112,9 @@ func (c *Cameras) refresh(ctx context.Context) error {
 	return nil
 }
 
-// Still is the newest picture from the printer's camera on the server. The
-// server holds no fresher one to wait for, so fresh changes nothing here.
-func (c *Cameras) Still(ctx context.Context, device string, _ bool) ([]byte, error) {
-	name, err := c.camera(ctx, device, false)
+// Still is the newest picture from the printer's camera on the server.
+func (c *Cameras) Still(ctx context.Context, device string) ([]byte, error) {
+	name, err := c.camera(ctx, device)
 	if name == "" {
 		if err != nil {
 			return nil, err

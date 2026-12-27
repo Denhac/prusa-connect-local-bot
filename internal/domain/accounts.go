@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -76,13 +77,8 @@ type AccountsService struct {
 	tries   map[string]int
 	confirm map[string]confirmation
 
-	lastSweep *SweepResult      // the last pass, for SweepStatus
-	lastFull  time.Time         // when the last full pass began
-	locks     map[string]Lock   // a copy of the locks, for LockOf
-	needs     map[string]string // the authorization each printer needs, for NeedsOf
-	rules     []RuleStatus      // the rules as the bot applies them, for Rules
-	blocks    []BlockStatus     // the bot's blocks per printer, for Blocks
-	unmatched map[string]string // rules no printer matches, warned about, by the printers' names then
+	view      atomic.Pointer[published] // what is read without mu
+	unmatched map[string]string         // rules no printer matches, warned about, by the printers' names then
 }
 
 type linkAsk struct {
@@ -102,8 +98,9 @@ type confirmation struct {
 	expires time.Time
 }
 
-// ask keeps a confirmation for a button, and answers the button's value.
-func (s *AccountsService) ask(c confirmation) string {
+// ask puts a question to an admin, with the button that says yes. The command
+// named c.op goes on with c once they click it.
+func (s *AccountsService) ask(c confirmation, label string, danger bool, lines ...string) Message {
 	token := randomToken(16)
 	c.expires = s.cfg.Now().Add(confirmFor)
 
@@ -111,7 +108,10 @@ func (s *AccountsService) ask(c confirmation) string {
 	s.confirm[token] = c
 	s.pending.Unlock()
 
-	return token
+	return Message{
+		Lines:   lines,
+		Buttons: []Button{{Action: c.op + confirmSuffix, Value: token, Label: label, Danger: danger}},
+	}
 }
 
 // NewAccountsService picks up a saved state.
@@ -136,23 +136,18 @@ func NewAccountsService(cfg AccountsConfig, st MembersState) *AccountsService {
 		st.Blocks = map[string]*PrinterBlocks{}
 	}
 
-	moveLockBlocks(&st)
-
 	s := &AccountsService{
 		cfg: cfg, log: cfg.Log.With("component", "audit"), st: st,
 		asks: map[string]linkAsk{}, codes: map[string]*linkCode{}, tries: map[string]int{},
 		confirm: map[string]confirmation{}, unmatched: map[string]string{},
-		lastSweep: st.Sweep.Result, lastFull: st.Sweep.Last,
 	}
-	s.publishLocks()
-	s.publishRules()
+	s.publish()
 
 	return s
 }
 
 func (s *AccountsService) save() {
-	s.publishLocks()
-	s.publishRules()
+	s.publish()
 
 	if err := s.cfg.Save(s.st); err != nil {
 		s.log.Error("could not save the member records", "error", err)
@@ -256,7 +251,8 @@ func show(ctx context.Context, ui UI, id string, m Modal, plain Message) {
 	_ = ui.Respond(ctx, plain) // nothing else is left to tell the person
 }
 
-func plainOf(m Modal) Message { return Message{Lines: m.Lines, Fields: m.Fields, Cards: m.Cards} }
+// tell is show for a window that holds no secret: a message says the same.
+func tell(ctx context.Context, ui UI, id string, m Modal) { show(ctx, ui, id, m, m.Message) }
 
 // changeIt asks a person to change a password the bot made.
 func (s *AccountsService) changeIt() string {
@@ -276,9 +272,7 @@ func (s *AccountsService) changeIt() string {
 // "username" would go on showing what the person typed there.
 func (s *AccountsService) credentials(title, username, password string, lines ...string) Modal {
 	return Modal{
-		Title: title,
-		Lines: append(lines, s.changeIt()),
-		Link:  s.cfg.AccountURL,
+		Message: Message{Title: title, Lines: append(lines, s.changeIt()), Link: s.cfg.AccountURL},
 		Inputs: []Input{
 			{ID: "shown-username", Label: "Username", Initial: username},
 			{ID: "shown-password", Label: "Password", Initial: password,
@@ -288,9 +282,17 @@ func (s *AccountsService) credentials(title, username, password string, lines ..
 	}
 }
 
-func window(title string, lines ...string) Modal { return Modal{Title: title, Lines: lines} }
+func window(title string, lines ...string) Modal {
+	return Modal{Message: Message{Title: title, Lines: lines}}
+}
 
 // ----- signup --------------------------------------------------------------
+
+// The callbacks of signup's windows.
+const (
+	signupName    = "signup-name"
+	signupReplace = "signup-replace"
+)
 
 type signupMeta struct {
 	Code string `json:"code"`
@@ -304,15 +306,13 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 	m, err := s.cfg.Verifier.Check(ctx, r.User)
 	if err != nil {
 		s.log.Warn("signup: cannot check membership", "slack", r.User, "error", err)
-		m := window("Sign up", "The bot cannot check your membership right now. Try again later.")
-		show(ctx, ui, id, m, plainOf(m))
+		tell(ctx, ui, id, window("Sign up", "The bot cannot check your membership right now. Try again later."))
 
 		return
 	}
 
 	if !m.Qualifies {
-		m := window("Sign up", m.Reason)
-		show(ctx, ui, id, m, plainOf(m))
+		tell(ctx, ui, id, window("Sign up", m.Reason))
 
 		return
 	}
@@ -321,7 +321,7 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 	defer s.mu.Unlock()
 
 	if refusal, ok := s.refuse(m.Code); !ok {
-		show(ctx, ui, id, refusal, plainOf(refusal))
+		tell(ctx, ui, id, refusal)
 
 		return
 	}
@@ -329,8 +329,7 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 	accounts, err := s.cfg.Accounts.List(ctx)
 	if err != nil {
 		s.log.Warn("signup: cannot list accounts", "error", err)
-		m := window("Sign up", "The bot cannot reach the printer server right now. Try again later.")
-		show(ctx, ui, id, m, plainOf(m))
+		tell(ctx, ui, id, window("Sign up", "The bot cannot reach the printer server right now. Try again later."))
 
 		return
 	}
@@ -344,13 +343,11 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 		case acct == nil:
 			delete(s.st.Members, m.Code) // the account is gone; start again
 		case acct.Role == RoleAdmin && !rec.Elevated.IsZero() && rec.Slack == r.User:
-			w := window("Sign up", "You already have the account "+acct.Username+", and it is an admin account.")
-			show(ctx, ui, id, w, plainOf(w))
+			tell(ctx, ui, id, window("Sign up", "You already have the account "+acct.Username+", and it is an admin account."))
 
 			return
 		case acct.Role == RoleAdmin:
-			w := window("Sign up", "Your account "+acct.Username+" is an admin account, which is managed by hand.")
-			show(ctx, ui, id, w, plainOf(w))
+			tell(ctx, ui, id, window("Sign up", "Your account "+acct.Username+" is an admin account, which is managed by hand."))
 
 			return
 		case rec.Slack == r.User && (rec.BasedOn == m.DisplayName || NormalizeUsername(m.DisplayName) == acct.Username):
@@ -361,7 +358,7 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 			}
 
 			w := s.again(ctx, rec, acct)
-			show(ctx, ui, id, w, plainOf(w))
+			tell(ctx, ui, id, w)
 
 			return
 		case rec.Slack != r.User:
@@ -370,21 +367,15 @@ func (s *AccountsService) Signup(ctx context.Context, r Request, ui UI) {
 			s.log.Warn("signup: a member code already belongs to another Slack user; refused",
 				"code", m.Code, "slack", r.User, "owner", rec.Slack)
 
-			w := window("Sign up", "Your member code already belongs to another Slack user. Ask an admin to look into it.")
-			show(ctx, ui, id, w, plainOf(w))
+			tell(ctx, ui, id, window("Sign up", "Your member code already belongs to another Slack user. Ask an admin to look into it."))
 
 			return
 		default:
 			meta, _ := json.Marshal(signupMeta{Code: m.Code, Old: acct.ID})
-			w := Modal{
-				Title: "Sign up",
-				Lines: []string{
-					"Your denhac name is now " + m.DisplayName + ".",
-					"Replace your account " + acct.Username + " with a new one under that name? " +
-						"The old account and its sign-ins end, and prints it made stay recorded under the old name.",
-				},
-				Callback: "signup-replace", Submit: "Replace", Meta: string(meta),
-			}
+			w := window("Sign up", "Your denhac name is now "+m.DisplayName+".",
+				"Replace your account "+acct.Username+" with a new one under that name? "+
+					"The old account and its sign-ins end, and prints it made stay recorded under the old name.")
+			w.Callback, w.Submit, w.Meta = signupReplace, "Replace", string(meta)
 			show(ctx, ui, id, w, Message{Lines: []string{"Run " + SlashCommand + " signup again to replace your account."}})
 
 			return
@@ -454,12 +445,10 @@ func (s *AccountsService) choose(ctx context.Context, ui UI, id string, r Reques
 	}
 
 	meta, _ := json.Marshal(signupMeta{Code: m.Code, Old: old})
-	w := Modal{
-		Title:    "Sign up",
-		Lines:    []string{problem, "Take the suggestion below, or type a username of your own."},
-		Inputs:   []Input{{ID: "username", Label: "Username", Initial: suggest, Hint: "Lower-case letters, digits, '.', '_' and '-'."}},
-		Callback: "signup-name", Submit: "Create", Meta: string(meta),
-	}
+	w := window("Sign up", problem, "Take the suggestion below, or type a username of your own.")
+	w.Inputs = []Input{{ID: "username", Label: "Username", Initial: suggest, Hint: "Lower-case letters, digits, '.', '_' and '-'."}}
+	w.Callback, w.Submit, w.Meta = signupName, "Create", string(meta)
+
 	show(ctx, ui, id, w, Message{Lines: []string{problem + " Run " + SlashCommand + " signup again to choose another."}})
 }
 
@@ -467,8 +456,7 @@ func (s *AccountsService) choose(ctx context.Context, ui UI, id string, r Reques
 func (s *AccountsService) create(ctx context.Context, ui UI, id string, r Request, m Membership, old, username string) {
 	password, err := newPassword()
 	if err != nil {
-		w := window("Sign up", "The bot could not make a password. Try again.")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("Sign up", "The bot could not make a password. Try again."))
 
 		return
 	}
@@ -490,8 +478,7 @@ func (s *AccountsService) create(ctx context.Context, ui UI, id string, r Reques
 		}
 
 		s.log.Warn("signup: create failed", "username", username, "error", err)
-		w := window("Sign up", "The printer server refused the new account. Try again later.")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("Sign up", "The printer server refused the new account. Try again later."))
 
 		return
 	}
@@ -546,8 +533,7 @@ func (s *AccountsService) SignupSubmit(ctx context.Context, it Interaction, ui U
 
 	m, err := s.cfg.Verifier.Check(ctx, it.User)
 	if err != nil || !m.Qualifies || m.Code != meta.Code {
-		w := window("Sign up", "The bot cannot confirm your membership right now. Try again later.")
-		show(ctx, ui, it.ModalID, w, plainOf(w))
+		tell(ctx, ui, it.ModalID, window("Sign up", "The bot cannot confirm your membership right now. Try again later."))
 
 		return
 	}
@@ -556,21 +542,20 @@ func (s *AccountsService) SignupSubmit(ctx context.Context, it Interaction, ui U
 	defer s.mu.Unlock()
 
 	if refusal, ok := s.refuse(m.Code); !ok {
-		show(ctx, ui, it.ModalID, refusal, plainOf(refusal))
+		tell(ctx, ui, it.ModalID, refusal)
 
 		return
 	}
 
 	accounts, err := s.cfg.Accounts.List(ctx)
 	if err != nil {
-		w := window("Sign up", "The bot cannot reach the printer server right now. Try again later.")
-		show(ctx, ui, it.ModalID, w, plainOf(w))
+		tell(ctx, ui, it.ModalID, window("Sign up", "The bot cannot reach the printer server right now. Try again later."))
 
 		return
 	}
 
 	typed := strings.TrimSpace(it.Inputs["username"])
-	if it.Callback == "signup-replace" {
+	if it.Callback == signupReplace {
 		typed = ""
 	}
 
@@ -585,15 +570,13 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 
 	m, err := s.cfg.Verifier.Check(ctx, r.User)
 	if err != nil {
-		w := window("New password", "The bot cannot check your membership right now. Try again later.")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("New password", "The bot cannot check your membership right now. Try again later."))
 
 		return
 	}
 
 	if !m.Qualifies {
-		w := window("New password", m.Reason)
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("New password", m.Reason))
 
 		return
 	}
@@ -603,16 +586,15 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 
 	rec := s.st.Members[m.Code]
 	if rec == nil || rec.Slack != r.User {
-		w := window("New password", "You have no account the bot looks after.",
-			SlashCommand+" signup makes one, and "+SlashCommand+" link claims one you already have.")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("New password", "You have no account the bot looks after.",
+			SlashCommand+" signup makes one, and "+SlashCommand+" link claims one you already have."))
 
 		return
 	}
 
 	if refusal, ok := s.refuse(m.Code); !ok {
 		refusal.Title = "New password"
-		show(ctx, ui, id, refusal, plainOf(refusal))
+		tell(ctx, ui, id, refusal)
 
 		return
 	}
@@ -627,27 +609,23 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 
 	switch {
 	case err != nil:
-		w := window("New password", "The bot cannot reach the printer server right now. Try again later.")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("New password", "The bot cannot reach the printer server right now. Try again later."))
 
 		return
 	case acct == nil:
-		w := window("New password", "Your account is gone from the printer server. "+SlashCommand+" signup makes a new one.")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("New password", "Your account is gone from the printer server. "+SlashCommand+" signup makes a new one."))
 
 		return
 	case acct.Role == RoleAdmin:
-		w := window("New password", "Your account is an admin account, and the bot never sets an admin's password.",
-			"Change it in the printer server's web app, signed in as "+acct.Username+".")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("New password", "Your account is an admin account, and the bot never sets an admin's password.",
+			"Change it in the printer server's web app, signed in as "+acct.Username+"."))
 
 		return
 	}
 
 	if acct.Role != RoleOperator {
 		if err := s.cfg.Accounts.SetRole(ctx, acct.ID, RoleOperator); err != nil {
-			w := window("New password", "The bot could not turn your account back on. Try again later.")
-			show(ctx, ui, id, w, plainOf(w))
+			tell(ctx, ui, id, window("New password", "The bot could not turn your account back on. Try again later."))
 
 			return
 		}
@@ -662,8 +640,7 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 
 	if err != nil {
 		s.log.Warn("password: reset failed", "account", acct.Username, "error", err)
-		w := window("New password", "The printer server refused the new password. Try again later.")
-		show(ctx, ui, id, w, plainOf(w))
+		tell(ctx, ui, id, window("New password", "The printer server refused the new password. Try again later."))
 
 		return
 	}
@@ -685,7 +662,7 @@ func (s *AccountsService) Password(ctx context.Context, r Request, ui UI) {
 // WhoAmI says what the bot knows about the person. It reads their member
 // page again, so refresh is the same command: an authorization the page lists
 // now is recorded at once.
-func (s *AccountsService) WhoAmI(ctx context.Context, r Request) Message {
+func (s *AccountsService) WhoAmI(ctx context.Context, r Request, _ []string) Message {
 	msg := Message{Title: "You"}
 
 	m, err := s.cfg.Verifier.Check(ctx, r.User)
@@ -762,6 +739,9 @@ func (s *AccountsService) WhoAmI(ctx context.Context, r Request) Message {
 
 // ----- link ----------------------------------------------------------------
 
+// linkConfirm is the action of the button that finishes a link.
+const linkConfirm = "link" + confirmSuffix
+
 // Link starts a link, or with a code finishes one.
 func (s *AccountsService) Link(ctx context.Context, r Request, args []string, ui UI) Message {
 	if len(args) == 0 {
@@ -810,7 +790,7 @@ func (s *AccountsService) Link(ctx context.Context, r Request, args []string, ui
 
 	return Message{
 		Lines:   []string{"Link your Slack user to the printer-server account " + lc.username + "?"},
-		Buttons: []Button{{Action: "link-confirm", Value: token, Label: "Link"}},
+		Buttons: []Button{{Action: linkConfirm, Value: token, Label: "Link"}},
 	}
 }
 
@@ -951,11 +931,8 @@ func (s *AccountsService) link(ctx context.Context, slack string, lc *linkCode) 
 
 // admin answers whether the person is a linked admin the server confirms.
 func (s *AccountsService) admin(ctx context.Context, slack string) (Message, bool) {
-	s.mu.Lock()
-	link := s.st.Admins[slack]
-	s.mu.Unlock()
-
-	if link == nil {
+	link, linked := s.view.Load().admins[slack]
+	if !linked {
 		return say("Admin commands need your admin account linked first: " + SlashCommand + " link."), false
 	}
 
@@ -1031,18 +1008,8 @@ func (s *AccountsService) Suspend(ctx context.Context, r Request, args []string)
 		name = rec.Username
 	}
 
-	token := randomToken(16)
-
-	s.pending.Lock()
-	s.confirm[token] = confirmation{op: "suspend", code: code, reason: strings.Join(args[1:], " "), admin: r.User, expires: s.cfg.Now().Add(confirmFor)}
-	s.pending.Unlock()
-
-	return Message{
-		Lines: []string{
-			"Suspend " + name + "? The account turns viewer and stays so while their membership is active, until an admin lifts it.",
-		},
-		Buttons: []Button{{Action: "suspend-confirm", Value: token, Label: "Suspend", Danger: true}},
-	}
+	return s.ask(confirmation{op: "suspend", code: code, reason: strings.Join(args[1:], " "), admin: r.User}, "Suspend", true,
+		"Suspend "+name+"? The account turns viewer and stays so while their membership is active, until an admin lifts it.")
 }
 
 func (s *AccountsService) suspensions() Message {
@@ -1078,26 +1045,13 @@ func (s *AccountsService) suspensions() Message {
 	return msg
 }
 
-// SuspendConfirm is the click on "Suspend".
-func (s *AccountsService) SuspendConfirm(ctx context.Context, it Interaction, ui UI) {
-	c, ok := s.takeConfirm(it, "suspend")
-	if !ok {
-		_ = ui.Respond(ctx, say("That request has expired. Run it again."))
-
-		return
-	}
-
-	if refusal, ok := s.admin(ctx, it.User); !ok {
-		_ = ui.Respond(ctx, refusal)
-
-		return
-	}
-
+// suspend turns the account off, once an admin has confirmed it.
+func (s *AccountsService) suspend(ctx context.Context, admin string, c confirmation) Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.begin(JournalEntry{Op: opSuspend, Code: c.code, Slack: it.User})
-	s.st.Suspensions[c.code] = &Suspension{By: it.User, Reason: c.reason, At: s.cfg.Now()}
+	s.begin(JournalEntry{Op: opSuspend, Code: c.code, Slack: admin})
+	s.st.Suspensions[c.code] = &Suspension{By: admin, Reason: c.reason, At: s.cfg.Now()}
 	s.save()
 
 	name := c.code
@@ -1107,16 +1061,16 @@ func (s *AccountsService) SuspendConfirm(ctx context.Context, it Interaction, ui
 
 		if err := s.setViewer(ctx, rec); err != nil && !errors.Is(err, ErrAdminAccount) {
 			s.log.Warn("suspend: could not set viewer; the journal keeps trying", "account", rec.Username, "error", err)
-			_ = ui.Respond(ctx, say("Suspended "+name+", but the bot could not change the account yet. It will try again."))
 
-			return
+			return say("Suspended " + name + ", but the bot could not change the account yet. It will try again.")
 		}
 	}
 
 	s.end(opSuspend, c.code)
 	s.save()
-	s.log.Info("suspended", "by", it.User, "member", name, "reason", c.reason)
-	_ = ui.Respond(ctx, say("Suspended "+name+"."))
+	s.log.Info("suspended", "by", admin, "member", name, "reason", c.reason)
+
+	return say("Suspended " + name + ".")
 }
 
 // Unsuspend asks an admin to confirm lifting a suspension.
@@ -1137,33 +1091,12 @@ func (s *AccountsService) Unsuspend(ctx context.Context, r Request, args []strin
 		return say(args[0] + " is not suspended.")
 	}
 
-	token := randomToken(16)
-
-	s.pending.Lock()
-	s.confirm[token] = confirmation{op: "unsuspend", code: code, admin: r.User, expires: s.cfg.Now().Add(confirmFor)}
-	s.pending.Unlock()
-
-	return Message{
-		Lines:   []string{"Lift the suspension of " + args[0] + "?"},
-		Buttons: []Button{{Action: "unsuspend-confirm", Value: token, Label: "Lift it"}},
-	}
+	return s.ask(confirmation{op: "unsuspend", code: code, admin: r.User}, "Lift it", false,
+		"Lift the suspension of "+args[0]+"?")
 }
 
-// UnsuspendConfirm is the click on "Lift it".
-func (s *AccountsService) UnsuspendConfirm(ctx context.Context, it Interaction, ui UI) {
-	c, ok := s.takeConfirm(it, "unsuspend")
-	if !ok {
-		_ = ui.Respond(ctx, say("That request has expired. Run it again."))
-
-		return
-	}
-
-	if refusal, ok := s.admin(ctx, it.User); !ok {
-		_ = ui.Respond(ctx, refusal)
-
-		return
-	}
-
+// unsuspend lifts the suspension, once an admin has confirmed it.
+func (s *AccountsService) unsuspend(ctx context.Context, admin string, c confirmation) Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1171,10 +1104,9 @@ func (s *AccountsService) UnsuspendConfirm(ctx context.Context, it Interaction, 
 	if rec == nil {
 		delete(s.st.Suspensions, c.code)
 		s.save()
-		s.log.Info("suspension lifted", "by", it.User, "member", c.code)
-		_ = ui.Respond(ctx, say("Lifted. That member has no account now; they can sign up again."))
+		s.log.Info("suspension lifted", "by", admin, "member", c.code)
 
-		return
+		return say("Lifted. That member has no account now; they can sign up again.")
 	}
 
 	m, err := s.cfg.Verifier.CheckCode(ctx, c.code)
@@ -1183,18 +1115,16 @@ func (s *AccountsService) UnsuspendConfirm(ctx context.Context, it Interaction, 
 		// account left a viewer is never taken for one demoted by hand.
 		if err := s.cfg.Accounts.SetRole(ctx, rec.AccountID, RoleOperator); err != nil {
 			s.log.Warn("unsuspend: could not set operator; the suspension stays", "account", rec.Username, "error", err)
-			_ = ui.Respond(ctx, say("The bot could not turn "+rec.Username+" back on, so the suspension stays. Try again later."))
 
-			return
+			return say("The bot could not turn " + rec.Username + " back on, so the suspension stays. Try again later.")
 		}
 
 		delete(s.st.Suspensions, c.code)
 		rec.turnedOn(s.cfg.Now())
 		s.save()
-		s.log.Info("suspension lifted", "by", it.User, "member", rec.Username)
-		_ = ui.Respond(ctx, say("Lifted. "+rec.Username+" is an operator again."))
+		s.log.Info("suspension lifted", "by", admin, "member", rec.Username)
 
-		return
+		return say("Lifted. " + rec.Username + " is an operator again.")
 	}
 
 	delete(s.st.Suspensions, c.code)
@@ -1210,8 +1140,9 @@ func (s *AccountsService) UnsuspendConfirm(ctx context.Context, it Interaction, 
 		why = "the bot cannot check their membership right now. " + SlashCommand + " signup turns it on once they qualify"
 	}
 
-	s.log.Info("suspension lifted; the account stays a viewer", "by", it.User, "member", rec.Username, "why", why)
-	_ = ui.Respond(ctx, say("Lifted. "+rec.Username+" stays a viewer: "+why+"."))
+	s.log.Info("suspension lifted; the account stays a viewer", "by", admin, "member", rec.Username, "why", why)
+
+	return say("Lifted. " + rec.Username + " stays a viewer: " + why + ".")
 }
 
 func (s *AccountsService) takeConfirm(it Interaction, op string) (confirmation, bool) {
@@ -1454,11 +1385,11 @@ func (s *AccountsService) recoverElevate(e *JournalEntry, accounts []Account) {
 // operator, and only the admin command makes it an admin again.
 func (s *AccountsService) setViewer(ctx context.Context, rec *MemberRecord) error {
 	if rec.Elevated.IsZero() {
-		return s.cfg.Accounts.SetRole(ctx, rec.AccountID, RoleViewer) //nolint:wrapcheck // the port's own error.
+		return s.cfg.Accounts.SetRole(ctx, rec.AccountID, RoleViewer)
 	}
 
 	if err := s.cfg.Accounts.Unadmin(ctx, rec.AccountID, RoleViewer); err != nil {
-		return err //nolint:wrapcheck // the port's own error.
+		return err
 	}
 
 	s.unelevated(rec)
@@ -1506,19 +1437,9 @@ func (s *AccountsService) MakeAdmin(ctx context.Context, r Request, args []strin
 		return refusal
 	}
 
-	token := randomToken(16)
-
-	s.pending.Lock()
-	s.confirm[token] = confirmation{op: "admin", code: code, admin: r.User, expires: s.cfg.Now().Add(confirmFor)}
-	s.pending.Unlock()
-
-	return Message{
-		Lines: []string{
-			"Make " + rec.Username + " an admin? An admin has full control of the printer server: every account, " +
-				"printer and setting. " + SlashCommand + " unadmin takes it back.",
-		},
-		Buttons: []Button{{Action: "admin-confirm", Value: token, Label: "Make admin", Danger: true}},
-	}
+	return s.ask(confirmation{op: "admin", code: code, admin: r.User}, "Make admin", true,
+		"Make "+rec.Username+" an admin? An admin has full control of the printer server: every account, "+
+			"printer and setting. "+SlashCommand+" unadmin takes it back.")
 }
 
 // mayElevate refuses a member whose account the admin command cannot take.
@@ -1540,32 +1461,15 @@ func (s *AccountsService) mayElevate(who, code string, rec *MemberRecord) (Messa
 	return Message{}, true
 }
 
-// MakeAdminConfirm is the click on "Make admin".
-func (s *AccountsService) MakeAdminConfirm(ctx context.Context, it Interaction, ui UI) {
-	c, ok := s.takeConfirm(it, "admin")
-	if !ok {
-		_ = ui.Respond(ctx, say("That request has expired. Run it again."))
-
-		return
-	}
-
-	if refusal, ok := s.admin(ctx, it.User); !ok {
-		_ = ui.Respond(ctx, refusal)
-
-		return
-	}
-
+// makeAdmin makes the account an admin, once an admin has confirmed it.
+func (s *AccountsService) makeAdmin(ctx context.Context, admin string, c confirmation) Message {
 	m, err := s.cfg.Verifier.CheckCode(ctx, c.code)
 
 	switch {
 	case err != nil:
-		_ = ui.Respond(ctx, say("The bot cannot check that membership right now, so it made nobody an admin. Try again later."))
-
-		return
+		return say("The bot cannot check that membership right now, so it made nobody an admin. Try again later.")
 	case !m.Qualifies:
-		_ = ui.Respond(ctx, say("That member does not qualify now, so the bot made nobody an admin. "+m.Reason))
-
-		return
+		return say("That member does not qualify now, so the bot made nobody an admin. " + m.Reason)
 	}
 
 	s.mu.Lock()
@@ -1573,9 +1477,7 @@ func (s *AccountsService) MakeAdminConfirm(ctx context.Context, it Interaction, 
 
 	rec := s.st.Members[c.code]
 	if refusal, ok := s.mayElevate(c.code, c.code, rec); !ok {
-		_ = ui.Respond(ctx, refusal)
-
-		return
+		return refusal
 	}
 
 	accounts, err := s.cfg.Accounts.List(ctx)
@@ -1583,34 +1485,28 @@ func (s *AccountsService) MakeAdminConfirm(ctx context.Context, it Interaction, 
 
 	switch {
 	case err != nil:
-		_ = ui.Respond(ctx, say("The bot cannot reach the printer server right now. Try again later."))
-
-		return
+		return say("The bot cannot reach the printer server right now. Try again later.")
 	case acct == nil:
-		_ = ui.Respond(ctx, say(rec.Username+"'s account is gone from the printer server."))
-
-		return
+		return say(rec.Username + "'s account is gone from the printer server.")
 	case acct.Role != RoleOperator:
-		_ = ui.Respond(ctx, say(rec.Username+" is "+acct.Role+" on the printer server, so the bot leaves it alone."))
-
-		return
+		return say(rec.Username + " is " + acct.Role + " on the printer server, so the bot leaves it alone.")
 	}
 
-	s.begin(JournalEntry{Op: opElevate, Code: c.code, Slack: it.User, AccountID: acct.ID})
+	s.begin(JournalEntry{Op: opElevate, Code: c.code, Slack: admin, AccountID: acct.ID})
 
 	if err := s.cfg.Accounts.MakeAdmin(ctx, acct.ID); err != nil {
 		s.log.Warn("admin: the server refused", "member", rec.Username, "error", err)
-		_ = ui.Respond(ctx, say("The printer server refused to make "+rec.Username+" an admin. Try again later."))
 
-		return // the journal entry stays; the next sweep reads what the server holds
+		return say("The printer server refused to make " + rec.Username + " an admin. Try again later.") // the journal entry stays; the next sweep reads what the server holds
 	}
 
-	s.elevated(rec, acct, it.User)
+	s.elevated(rec, acct, admin)
 	s.end(opElevate, c.code)
 	s.save()
 	s.keepBlocks(ctx) // an admin may use a locked printer
-	s.log.Info("made admin", "by", it.User, "member", rec.Username, "slack", rec.Slack)
-	_ = ui.Respond(ctx, say(rec.Username+" is an admin now. Their Slack user can use the admin commands."))
+	s.log.Info("made admin", "by", admin, "member", rec.Username, "slack", rec.Slack)
+
+	return say(rec.Username + " is an admin now. Their Slack user can use the admin commands.")
 }
 
 // Unadmin asks an admin to confirm taking admin from an account the bot made
@@ -1634,60 +1530,36 @@ func (s *AccountsService) Unadmin(ctx context.Context, r Request, args []string)
 		return say(args[0] + " is not an admin the bot made. An admin made by hand is changed in the web app.")
 	}
 
-	token := randomToken(16)
-
-	s.pending.Lock()
-	s.confirm[token] = confirmation{op: "unadmin", code: code, admin: r.User, expires: s.cfg.Now().Add(confirmFor)}
-	s.pending.Unlock()
-
 	line := "Take admin from " + rec.Username + "? The account becomes an operator."
 	if rec.Slack == r.User {
 		line += " That is your own account: you lose the admin commands unless you are linked to another admin account."
 	}
 
-	return Message{
-		Lines:   []string{line},
-		Buttons: []Button{{Action: "unadmin-confirm", Value: token, Label: "Take admin away", Danger: true}},
-	}
+	return s.ask(confirmation{op: "unadmin", code: code, admin: r.User}, "Take admin away", true, line)
 }
 
-// UnadminConfirm is the click on "Take admin away".
-func (s *AccountsService) UnadminConfirm(ctx context.Context, it Interaction, ui UI) {
-	c, ok := s.takeConfirm(it, "unadmin")
-	if !ok {
-		_ = ui.Respond(ctx, say("That request has expired. Run it again."))
-
-		return
-	}
-
-	if refusal, ok := s.admin(ctx, it.User); !ok {
-		_ = ui.Respond(ctx, refusal)
-
-		return
-	}
-
+// unadmin takes admin away, once an admin has confirmed it.
+func (s *AccountsService) unadmin(ctx context.Context, admin string, c confirmation) Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	rec := s.st.Members[c.code]
 	if rec == nil || rec.Elevated.IsZero() {
-		_ = ui.Respond(ctx, say("That account is not an admin the bot made any more."))
-
-		return
+		return say("That account is not an admin the bot made any more.")
 	}
 
 	if err := s.cfg.Accounts.Unadmin(ctx, rec.AccountID, RoleOperator); err != nil {
 		s.log.Warn("unadmin: the server refused", "member", rec.Username, "error", err)
-		_ = ui.Respond(ctx, say("The printer server refused to change "+rec.Username+". Try again later."))
 
-		return
+		return say("The printer server refused to change " + rec.Username + ". Try again later.")
 	}
 
 	s.unelevated(rec)
 	s.save()
 	s.keepBlocks(ctx) // no longer an admin: locked out of locked printers
-	s.log.Info("admin taken away", "by", it.User, "member", rec.Username)
-	_ = ui.Respond(ctx, say(rec.Username+" is an operator again."))
+	s.log.Info("admin taken away", "by", admin, "member", rec.Username)
+
+	return say(rec.Username + " is an operator again.")
 }
 
 // ----- backup --------------------------------------------------------------

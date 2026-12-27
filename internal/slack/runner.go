@@ -103,7 +103,6 @@ func (r *Runner) set(state domain.SlackState, detail string) {
 	}
 
 	r.status.State, r.status.Detail = state, detail
-	r.status.Team = r.team
 }
 
 // Run connects and answers commands until ctx ends. It reconnects by itself,
@@ -392,20 +391,6 @@ func (r *Runner) guest(ctx context.Context, api *slack.Client, user string) (boo
 	r.mu.Unlock()
 
 	return refused, nil
-}
-
-// respond answers a command through its response_url, which only the person
-// who typed it sees, and which Slack keeps in no channel's history.
-func (r *Runner) respond(ctx context.Context, url string, m domain.Message) {
-	msg := &slack.WebhookMessage{
-		ResponseType: slack.ResponseTypeEphemeral,
-		Text:         m.Plain(),
-		Blocks:       &slack.Blocks{BlockSet: Render(m)},
-	}
-
-	if err := slack.PostWebhookCustomHTTPContext(ctx, url, r.http, msg); err != nil {
-		r.log.Warn("could not answer a command", "error", err)
-	}
 }
 
 // interactionOf reads a click or a window's submit. It is false for a click

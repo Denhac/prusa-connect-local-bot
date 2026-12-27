@@ -8,15 +8,15 @@
 # internal/app, the options to internal/settings, and the routes to
 # openapi.json.
 #
-# Each phase asks only for what it uses (docs/design.md, "Phases and
-# milestones"). A request added later is approved again at that update.
+# It asks only for what it uses. A request added later is approved again at that
+# update.
 
 name: slack-bot
 title: Slack bot
 summary: Posts printer status to Slack, and lets denhac members manage their account with /prusaconnect.
 codeowner: denhac
 kind: sink
-version: 0.18.2
+version: 0.19.0
 license: MIT
 contract_major: 1
 openapi: openapi.json
@@ -87,10 +87,6 @@ options:
     type: bool
     default: "false"
     summary: Whether Slack guest accounts may use /prusaconnect.
-  - key: cameras
-    type: object
-    default: "{}"
-    summary: Each printer's Pi camera still address, by printer id, such as {"<printer id>":"http://<Pi LAN address>:8555/v1/cameras/cam0/still"}. LAN addresses only.
   - key: issue_reasons
     type: list
     default: '["awaiting_operator"]'

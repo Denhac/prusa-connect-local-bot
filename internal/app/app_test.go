@@ -71,7 +71,7 @@ func call(t *testing.T, conn *wirerpc.Conn, method wirerpc.Method, params any) (
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	return conn.Call(ctx, method, params) //nolint:wrapcheck // the test reads the error itself.
+	return conn.Call(ctx, method, params)
 }
 
 func TestInfo(t *testing.T) {

@@ -29,7 +29,6 @@ import (
 	"github.com/prusa3d/prusa-connect/sdk/wirerpc"
 
 	"github.com/denhac/prusa-connect-local-bot/internal/auditlog"
-	"github.com/denhac/prusa-connect-local-bot/internal/camera"
 	"github.com/denhac/prusa-connect-local-bot/internal/connect"
 	"github.com/denhac/prusa-connect-local-bot/internal/domain"
 	"github.com/denhac/prusa-connect-local-bot/internal/routes"
@@ -44,7 +43,7 @@ import (
 // version is the manifest's version: manifest_test.go holds them together.
 const (
 	Name    = "slack-bot"
-	Version = extension.Version("0.18.2")
+	Version = extension.Version("0.19.0")
 )
 
 // Namespace is where the server mounts the module's routes: the module path
@@ -173,7 +172,7 @@ func (m *module) methods() wirerpc.Methods {
 			return nil, nil
 		},
 		wirerpc.MethodConfigure: wirerpc.ConfigureGranted(m.configure),
-		routesapi.MethodServe:   routesapi.Serve(routes.New(m.health, m.linkPage, routesapi.PrincipalOf)),
+		routesapi.MethodServe:   routesapi.Serve(routes.New(m.linkPage, routesapi.PrincipalOf)),
 	}
 }
 
@@ -183,7 +182,7 @@ func (m *module) methods() wirerpc.Methods {
 func (m *module) configure(ctx context.Context, sent settings.Sent, grants wirerpc.Grants) error {
 	values, err := settings.Read(sent)
 	if err != nil {
-		return err //nolint:wrapcheck // the sentence the operator reads.
+		return err // the sentence the operator reads.
 	}
 
 	m.mu.Lock()
@@ -214,24 +213,9 @@ func (m *module) configure(ctx context.Context, sent settings.Sent, grants wirer
 
 	m.session = session
 
-	var sources domain.CombinedStills
-
-	if len(values.Cameras) > 0 {
-		cameras, err := camera.New(values.Cameras)
-		if err != nil {
-			return fmt.Errorf("cameras: %w", err)
-		}
-
-		sources.Pi = cameras
-	}
-
-	if !values.AdminPassword.Empty() {
-		sources.Server = serverhttp.NewCameras(session, m.now)
-	}
-
 	var stills domain.Stills
-	if sources.Pi != nil || sources.Server != nil {
-		stills = sources
+	if !values.AdminPassword.Empty() {
+		stills = serverhttp.NewCameras(session, m.now)
 	}
 
 	var (
@@ -424,7 +408,7 @@ func (m *module) linkPage(ctx context.Context, nonce, principal string) (int, st
 	return accounts.LinkPage(ctx, nonce, principal)
 }
 
-// health is how the module is doing, for GET /status and the bot command.
+// health is how the module is doing, for the bot command.
 func (m *module) health() domain.Health {
 	m.mu.Lock()
 	defer m.mu.Unlock()

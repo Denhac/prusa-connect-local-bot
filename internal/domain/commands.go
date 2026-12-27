@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"slices"
 	"strings"
 )
@@ -8,32 +9,17 @@ import (
 // Who is who may run a command.
 type Who int
 
-// The audiences, from the widest. Members and admins arrive with phase 2
-// (docs/design.md, "Phases and milestones").
+// The audiences, from the widest.
 const (
 	// Anyone in the workspace who is not refused as a guest.
 	Anyone Who = iota
 	// InBots is anyone who types it in the status channel, #bots. Only
-	// members can see that channel, so until the member check of phase 2
-	// this is how printer status stays with members.
+	// members can see that channel, which is how printer status stays with
+	// them.
 	InBots
 	// Admins are people linked to an admin account the server confirms.
 	Admins
 )
-
-// String names the audience in help text.
-func (w Who) String() string {
-	switch w {
-	case Anyone:
-		return "anyone"
-	case InBots:
-		return "in #bots"
-	case Admins:
-		return "admins"
-	}
-
-	return "nobody"
-}
 
 // Command is one word after /prusaconnect.
 type Command struct {
@@ -53,6 +39,55 @@ type Command struct {
 	// Asks is what the menu asks before it runs the command, in the order
 	// the words follow it. Nil runs it at once.
 	Asks []Ask
+
+	// run answers the command. One that answers through the UI itself returns
+	// an empty message.
+	run func(b *Bot, ctx context.Context, r Request, args []string, ui UI) Message
+	// picked answers the command's own window of printers, whose callback is
+	// the command's name and pickSuffix. Nil for a command with no such window.
+	picked func(b *Bot, ctx context.Context, it Interaction, ui UI) Modal
+	// confirmed goes on with what the command asked an admin with ask, once
+	// they clicked its button. Nil for a command that asks nothing.
+	confirmed func(b *Bot, ctx context.Context, admin string, c confirmation) Message
+}
+
+// What follows a command's name in the callback of its window of printers, and
+// in the action of its button.
+const (
+	pickSuffix    = "-pick"
+	confirmSuffix = "-confirm"
+)
+
+// needsAccounts is a command of the account half, which is off without the
+// bot's sign-in to the printer server.
+func (c Command) needsAccounts() bool { return c.Group == groupAccount || c.Group == groupAdmins }
+
+// The account service's methods, as the table's functions.
+
+func opens(f func(*AccountsService, context.Context, Request, UI)) func(*Bot, context.Context, Request, []string, UI) Message {
+	return func(b *Bot, ctx context.Context, r Request, _ []string, ui UI) Message {
+		f(b.cfg.Accounts, ctx, r, ui)
+
+		return Message{}
+	}
+}
+
+func answers(f func(*AccountsService, context.Context, Request, []string) Message) func(*Bot, context.Context, Request, []string, UI) Message {
+	return func(b *Bot, ctx context.Context, r Request, args []string, _ UI) Message {
+		return f(b.cfg.Accounts, ctx, r, args)
+	}
+}
+
+func talks(f func(*AccountsService, context.Context, Request, []string, UI) Message) func(*Bot, context.Context, Request, []string, UI) Message {
+	return func(b *Bot, ctx context.Context, r Request, args []string, ui UI) Message {
+		return f(b.cfg.Accounts, ctx, r, args, ui)
+	}
+}
+
+func confirms(f func(*AccountsService, context.Context, string, confirmation) Message) func(*Bot, context.Context, string, confirmation) Message {
+	return func(b *Bot, ctx context.Context, admin string, c confirmation) Message {
+		return f(b.cfg.Accounts, ctx, admin, c)
+	}
 }
 
 // Ask is one thing the menu asks for a command.
@@ -94,42 +129,55 @@ const (
 	groupBot      = "This bot"
 )
 
-// Commands is every command, in the order help lists them. It is the one
-// list: help is drawn from it, and a test fails when a command here has no
-// handler or a handler has no entry here.
+// Commands is every command, in the order help lists them. It is the one list:
+// help, the menu, what a command does and what its window and button go on to
+// do all come from it.
 func Commands() []Command {
 	const who = "<@user|username|member code>"
 
 	person := []Ask{{ID: "who", Kind: AskPerson, Label: "Who"}}
 
 	return []Command{
-		{Name: "status", Summary: "See what printers are doing, or post it in #bots with camera pictures.", Who: InBots, Group: groupPrinters},
-		{Name: "jobs", Summary: "Choose printers and see their last prints.", Who: InBots, Group: groupPrinters},
-		{Name: "signup", Summary: "Make your account (denhac members with 3D Printer User).", Who: Anyone, Group: groupAccount},
-		{Name: "password", Summary: "Set a new password on your account.", Who: Anyone, Group: groupAccount},
+		{Name: "status", Summary: "See what printers are doing, or post it in #bots with camera pictures.", Who: InBots, Group: groupPrinters,
+			run: (*Bot).status, picked: (*Bot).statusPicked},
+		{Name: "jobs", Summary: "Choose printers and see their last prints.", Who: InBots, Group: groupPrinters,
+			run: (*Bot).jobs, picked: (*Bot).jobsPicked},
+		{Name: "signup", Summary: "Make your account (denhac members with 3D Printer User).", Who: Anyone, Group: groupAccount,
+			run: opens((*AccountsService).Signup)},
+		{Name: "password", Summary: "Set a new password on your account.", Who: Anyone, Group: groupAccount,
+			run: opens((*AccountsService).Password)},
 		{Name: "whoami", Summary: "What the bot knows about you. It reads your member page again, so a new authorization counts at once.", Who: Anyone, Group: groupAccount,
-			Aliases: []string{"refresh"}},
+			Aliases: []string{"refresh"}, run: answers((*AccountsService).WhoAmI)},
 		{Name: "link", Usage: "[code]", Summary: "Link your Slack user to an account you already have.", Who: Anyone, Group: groupAccount,
 			Asks: []Ask{{ID: "code", Kind: AskText, Label: "Code", Optional: true,
-				Hint: "Leave it empty to get the address to open. Type the code that page shows you to finish."}}},
+				Hint: "Leave it empty to get the address to open. Type the code that page shows you to finish."}},
+			run: talks((*AccountsService).Link)},
 		{Name: "suspend", Usage: "[@user|username|member code] [reason]", Summary: "Turn an account off until an admin lifts it. Alone, lists the suspensions.", Who: Admins, Group: groupAdmins,
 			Asks: []Ask{
 				{ID: "who", Kind: AskPerson, Label: "Who", Optional: true, Hint: "Leave it empty to list the suspensions."},
 				{ID: "reason", Kind: AskText, Label: "Reason", Optional: true, Hint: "Kept with the suspension, for the other admins."},
-			}},
-		{Name: "unsuspend", Usage: who, Summary: "Lift a suspension.", Who: Admins, Group: groupAdmins, Asks: person},
-		{Name: "lookup", Usage: who, Summary: "Which member code, Slack user and account belong together.", Who: Admins, Group: groupAdmins, Asks: person},
-		{Name: "admin", Usage: who, Summary: "Make a member's account an admin.", Who: Admins, Group: groupAdmins, Asks: person},
-		{Name: "unadmin", Usage: who, Summary: "Take admin from an account the bot made an admin.", Who: Admins, Group: groupAdmins, Asks: person},
-		{Name: "lock", Usage: "[printer] [reason]", Summary: "Lock printers so only admins can use them, for a class or maintenance. Alone, opens a window to choose them.", Who: Admins, Group: groupAdmins},
-		{Name: "unlock", Usage: "[printer]", Summary: "Let members use a locked printer again. Alone, opens a window to choose from the locked ones.", Who: Admins, Group: groupAdmins},
+			},
+			run: answers((*AccountsService).Suspend), confirmed: confirms((*AccountsService).suspend)},
+		{Name: "unsuspend", Usage: who, Summary: "Lift a suspension.", Who: Admins, Group: groupAdmins, Asks: person,
+			run: answers((*AccountsService).Unsuspend), confirmed: confirms((*AccountsService).unsuspend)},
+		{Name: "lookup", Usage: who, Summary: "Which member code, Slack user and account belong together.", Who: Admins, Group: groupAdmins, Asks: person,
+			run: answers((*AccountsService).Lookup)},
+		{Name: "admin", Usage: who, Summary: "Make a member's account an admin.", Who: Admins, Group: groupAdmins, Asks: person,
+			run: answers((*AccountsService).MakeAdmin), confirmed: confirms((*AccountsService).makeAdmin)},
+		{Name: "unadmin", Usage: who, Summary: "Take admin from an account the bot made an admin.", Who: Admins, Group: groupAdmins, Asks: person,
+			run: answers((*AccountsService).Unadmin), confirmed: confirms((*AccountsService).unadmin)},
+		{Name: "lock", Usage: "[printer] [reason]", Summary: "Lock printers so only admins can use them, for a class or maintenance. Alone, opens a window to choose them.", Who: Admins, Group: groupAdmins,
+			run: (*Bot).lock, picked: (*Bot).lockPicked, confirmed: (*Bot).lockConfirmed},
+		{Name: "unlock", Usage: "[printer]", Summary: "Let members use a locked printer again. Alone, opens a window to choose from the locked ones.", Who: Admins, Group: groupAdmins,
+			run: (*Bot).unlock, picked: (*Bot).unlockPicked, confirmed: (*Bot).unlockConfirmed},
 		{Name: "backup", Usage: "[list]", Summary: "Back up the printer server: its settings, accounts and this bot's records, kept on the Pi. list shows the ones kept.", Who: Admins, Group: groupAdmins,
 			Asks: []Ask{{ID: "what", Kind: AskOne, Label: "Backup", Choices: []Choice{
 				{Value: "make", Label: "Make a backup now"},
 				{Value: "list", Label: "List the backups kept"},
-			}}}},
-		{Name: "help", Summary: "This list.", Who: Anyone, Group: groupBot},
-		{Name: "bot", Summary: "How the bot itself is doing.", Who: Anyone, Group: groupBot},
+			}}},
+			run: talks((*AccountsService).Backup)},
+		{Name: "help", Summary: "This list.", Who: Anyone, Group: groupBot, run: (*Bot).help},
+		{Name: "bot", Summary: "How the bot itself is doing.", Who: Anyone, Group: groupBot, run: (*Bot).about},
 	}
 }
 

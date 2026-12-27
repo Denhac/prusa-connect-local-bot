@@ -4,7 +4,7 @@ A Slack bot for denhac's self-hosted [prusa-connect](https://github.com/prusa3d/
 server. It runs **inside** the server as a service module: the server starts it,
 restarts it when it fails, and keeps its settings and secrets.
 
-What it does, when finished:
+What it does:
 - **Status in #bots:** prints that start (with who started them, or who sent the file
   for one started at the printer's screen) and end (with a camera still), printers
   waiting for a person, and printers that drop off mid-print.
@@ -16,12 +16,12 @@ What it does, when finished:
   only admins can use it on the printer server until it is unlocked.
 
 [`docs/design.md`](docs/design.md) is the design. [`docs/compat.md`](docs/compat.md)
-lists what the module relies on from the server, Slack and the Pi cameras.
+lists what the module relies on from the server, Slack and denhac.org.
 [`docs/operations.md`](docs/operations.md) is for the admins who run it: health, the
 state file and its backup, the sweep, credentials. [`docs/testing.md`](docs/testing.md)
 covers the tests and the checklist on the test server.
 
-**Status: phase 3.** The module posts print starts and ends (with a camera still),
+The module posts print starts and ends (with a camera still),
 printers waiting for a person, and printers that drop off mid-print to #bots.
 - **A menu:** `/prusaconnect` alone opens a window to pick the command from. Each
   command can also be typed.
@@ -93,8 +93,7 @@ The top of `deploy/deploy.sh` has the details.
 ## Settings
 
 Set them on the module's page under Settings, Extensions. Every one is optional:
-the module runs idle and lists what is missing, in `/prusaconnect bot` and at `GET
-/status`.
+the module runs idle and lists what is missing, in `/prusaconnect bot`.
 
 | key | what |
 |---|---|
@@ -108,7 +107,6 @@ the module runs idle and lists what is missing, in `/prusaconnect bot` and at `G
 | `public_url` | where people open the printer server in a browser, for the page `link` sends them to. Never a Tailscale address |
 | `verify` | where the membership facts are: `member_field` (default `Member`), `code_field` (`Member Code URL`), `member_url` (`https://denhac.org/member/`) and `authorization` (`3D Printer User`) |
 | `printer_authorizations` | printers that need an authorization beyond `verify.authorization`, by printer name or id: `{"XL Multi": "Multi Tool 3D Printer User"}` (default `{}`). Every account whose member lacks the authorization is blocked on those printers, as a lock does; admins never are ([operations](docs/operations.md#printers-that-need-another-authorization)) |
-| `cameras` | optional: a printer's own Pi camera still address, by printer id, used before the server's camera and letting a status posted in #bots wait for a fresh picture: `{"<printer id>": "http://<Pi LAN address>:8555/v1/cameras/cam0/still"}`. LAN addresses only |
 | `issue_reasons` | the server's issue reasons that mean a printer needs a person (default `["awaiting_operator"]`) |
 | `sweep_interval` | how often every member's page is checked (default `24h`; `720h` is about monthly; at least `1h`). `0` turns the sweep off |
 | `sweep_max_changes` | the most accounts the sweep turns off, and the most it deletes, in any 24 hours (default `5`). `0` changes nothing and only reports |
@@ -126,12 +124,11 @@ each token comes from.
 | `internal/domain` | what the bot does: commands, messages, health. Standard library only |
 | `internal/slack` | Socket Mode, the Web API and Block Kit. The only package using slack-go |
 | `internal/connect` | the server, through its SDK: the fleet, jobs and the event stream |
-| `internal/camera` | stills from the Pi camera API (the optional override) |
 | `internal/serverhttp` | the server's HTTP API, signed in as the bot's account: camera stills, accounts and the server's backups |
 | `internal/verify` | denhac's scheme: the Slack profile fields and the member page |
 | `internal/store` | the state file in the module's data directory |
 | `internal/auditlog` | `audit.log` in the data directory: the account lines, kept over a reboot |
-| `internal/routes` | the module's HTTP routes on the server (`GET /status`) |
+| `internal/routes` | the module's HTTP route on the server (`GET /link`, the page that shows a code) |
 | `internal/settings` | the settings and their checks |
 | `internal/secret` | a credential type that never prints its value |
 | `internal/arch` | a test holding the packages to the boundaries in the design |

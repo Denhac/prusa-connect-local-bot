@@ -69,7 +69,7 @@ func (p *Poster) send(ctx context.Context, channel, thread string, m domain.Mess
 		var err error
 		_, ts, err = p.api.PostMessageContext(ctx, channel, options...)
 
-		return err //nolint:wrapcheck // wrapped once, below.
+		return err
 	})
 	if err != nil {
 		return "", fmt.Errorf("chat.postMessage: %w", channelErr(err))
@@ -84,7 +84,7 @@ func (p *Poster) Update(ctx context.Context, channel, id string, m domain.Messag
 		_, _, _, err := p.api.UpdateMessageContext(ctx, channel, id,
 			slack.MsgOptionText(m.Plain(), false), slack.MsgOptionBlocks(Render(m)...))
 
-		return err //nolint:wrapcheck // wrapped once, below.
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("chat.update: %w", err)
@@ -107,7 +107,7 @@ func (p *Poster) Upload(ctx context.Context, channel, thread string, jpeg []byte
 			ThreadTimestamp: thread,
 		})
 
-		return err //nolint:wrapcheck // wrapped once, below.
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("file upload: %w", channelErr(err))
@@ -166,7 +166,7 @@ func (p *Poster) wait(ctx context.Context, channel string) error {
 	if d := at.Sub(now); d > 0 {
 		select {
 		case <-ctx.Done():
-			return ctx.Err() //nolint:wrapcheck // the caller's own cancellation.
+			return ctx.Err()
 		case <-time.After(d):
 		}
 	}

@@ -75,7 +75,7 @@ func (g *gate) settle(now time.Time) *slack.ModalViewRequest {
 func (g *gate) wait(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck // the caller's own deadline.
+		return ctx.Err()
 	case <-g.settled:
 	}
 
@@ -93,7 +93,7 @@ func (g *gate) wait(ctx context.Context) error {
 
 	select {
 	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck // the caller's own deadline.
+		return ctx.Err()
 	case <-timer.C:
 		return nil
 	}

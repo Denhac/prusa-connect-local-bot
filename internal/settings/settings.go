@@ -45,17 +45,16 @@ var ErrInvalid = errors.New("settings: invalid value")
 
 // Sent is what the host sends. The JSON names are the keys in module.yaml.
 type Sent struct {
-	SlackBotToken secret.Secret     `json:"slack_bot_token"`
-	SlackAppToken secret.Secret     `json:"slack_app_token"`
-	StatusChannel string            `json:"status_channel"`
-	AllowGuests   bool              `json:"allow_guests"`
-	Cameras       map[string]string `json:"cameras"`
-	IssueReasons  []string          `json:"issue_reasons"`
-	ServerURL     string            `json:"server_url"`
-	AdminUsername string            `json:"admin_username"`
-	AdminPassword secret.Secret     `json:"admin_password"`
-	PublicURL     string            `json:"public_url"`
-	Verify        *verify.Config    `json:"verify"`
+	SlackBotToken secret.Secret  `json:"slack_bot_token"`
+	SlackAppToken secret.Secret  `json:"slack_app_token"`
+	StatusChannel string         `json:"status_channel"`
+	AllowGuests   bool           `json:"allow_guests"`
+	IssueReasons  []string       `json:"issue_reasons"`
+	ServerURL     string         `json:"server_url"`
+	AdminUsername string         `json:"admin_username"`
+	AdminPassword secret.Secret  `json:"admin_password"`
+	PublicURL     string         `json:"public_url"`
+	Verify        *verify.Config `json:"verify"`
 	// PrinterAuthorizations are the printers that need an authorization
 	// beyond an account's, by printer name or id.
 	PrinterAuthorizations map[string]string `json:"printer_authorizations"`
@@ -102,9 +101,6 @@ type Values struct {
 	StatusChannel string
 	// AllowGuests lets Slack guest accounts use the command.
 	AllowGuests bool
-	// Cameras is each printer's Pi camera still address, by printer id.
-	// internal/camera checks the addresses when the module starts.
-	Cameras map[string]string
 	// IssueReasons are the server's issue reasons that mean a printer needs
 	// a person.
 	IssueReasons []string
@@ -152,13 +148,6 @@ func Read(sent Sent) (Values, error) {
 	if sent.StatusChannel != "" && !channelID.MatchString(sent.StatusChannel) {
 		return Values{}, fmt.Errorf("%w: status_channel is %q, and a channel ID looks like C0123ABCD. "+
 			"It is at the bottom of the channel's details in Slack", ErrInvalid, sent.StatusChannel)
-	}
-
-	for device, address := range sent.Cameras {
-		if device == "" || address == "" {
-			return Values{}, fmt.Errorf("%w: cameras maps a printer id to a still address, "+
-				"such as {\"<printer id>\": \"http://<Pi LAN address>:8555/v1/cameras/cam0/still\"}", ErrInvalid)
-		}
 	}
 
 	for _, reason := range sent.IssueReasons {
@@ -210,7 +199,7 @@ func Read(sent Sent) (Values, error) {
 
 	return Values{
 		SlackBotToken: sent.SlackBotToken, SlackAppToken: sent.SlackAppToken, StatusChannel: sent.StatusChannel,
-		AllowGuests: sent.AllowGuests, Cameras: sent.Cameras, IssueReasons: sent.IssueReasons,
+		AllowGuests: sent.AllowGuests, IssueReasons: sent.IssueReasons,
 		ServerURL: sent.ServerURL, AdminUsername: sent.AdminUsername, AdminPassword: sent.AdminPassword,
 		PublicURL: strings.TrimRight(sent.PublicURL, "/"), Verify: verifyConfig, PrinterAuthorizations: printerAuth,
 		SweepInterval: interval, SweepMaxChanges: maxChanges, DeleteAfter: deleteAfter,

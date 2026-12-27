@@ -213,7 +213,7 @@ func (v *Verifier) fetch(ctx context.Context, code string) (io.Reader, bool, err
 	if wait > 0 {
 		select {
 		case <-ctx.Done():
-			return nil, false, ctx.Err() //nolint:wrapcheck // the caller's own cancellation.
+			return nil, false, ctx.Err()
 		case <-time.After(wait):
 		}
 	}

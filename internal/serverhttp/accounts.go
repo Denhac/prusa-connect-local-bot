@@ -120,7 +120,7 @@ func (a *Accounts) SetPassword(ctx context.Context, id, password string) error {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return ctx.Err() //nolint:wrapcheck // the caller's own cancellation.
+				return ctx.Err()
 			case <-time.After(time.Duration(attempt) * time.Second):
 			}
 		}

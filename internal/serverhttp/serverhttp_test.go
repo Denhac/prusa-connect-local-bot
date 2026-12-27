@@ -144,12 +144,12 @@ func TestStill(t *testing.T) {
 		t.Fatal("the camera list was read wrong")
 	}
 
-	jpeg, err := c.Still(ctx, "dev-a", true)
+	jpeg, err := c.Still(ctx, "dev-a")
 	if err != nil || len(jpeg) != 3 {
 		t.Fatalf("Still = %v, %v", jpeg, err)
 	}
 
-	if _, err := c.Still(ctx, "dev-b", true); !errors.Is(err, domain.ErrNoCamera) {
+	if _, err := c.Still(ctx, "dev-b"); !errors.Is(err, domain.ErrNoCamera) {
 		t.Errorf("a printer without a snapshot camera: %v", err)
 	}
 
@@ -170,17 +170,17 @@ func TestStillRefusals(t *testing.T) {
 	ctx := context.Background()
 
 	f.modified = time.Now().Add(-time.Hour)
-	if _, err := c.Still(ctx, "dev-a", false); !errors.Is(err, domain.ErrCameraBusy) {
+	if _, err := c.Still(ctx, "dev-a"); !errors.Is(err, domain.ErrCameraBusy) {
 		t.Errorf("an hour-old picture: %v", err)
 	}
 
 	f.modified, f.status = time.Now(), http.StatusNoContent
-	if _, err := c.Still(ctx, "dev-a", false); !errors.Is(err, domain.ErrNoPicture) {
+	if _, err := c.Still(ctx, "dev-a"); !errors.Is(err, domain.ErrNoPicture) {
 		t.Errorf("204: %v", err)
 	}
 
 	f.status = http.StatusBadGateway
-	if _, err := c.Still(ctx, "dev-a", false); err == nil {
+	if _, err := c.Still(ctx, "dev-a"); err == nil {
 		t.Error("502 gave a picture")
 	}
 }
@@ -224,7 +224,7 @@ func TestWrongPassword(t *testing.T) {
 	f := &fakeServer{}
 	s, c := newCameras(t, f, "wrong")
 
-	if _, err := c.Still(context.Background(), "dev-a", false); !errors.Is(err, ErrSignIn) {
+	if _, err := c.Still(context.Background(), "dev-a"); !errors.Is(err, ErrSignIn) {
 		t.Errorf("a wrong password: %v", err)
 	}
 

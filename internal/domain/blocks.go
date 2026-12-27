@@ -18,53 +18,45 @@ import (
 // whatever the reason, and works out from the lock and the rule which blocks
 // the printer wants now.
 //
-//   - Locked: every account lockable names, but those an admin let through
-//     during the lock.
+//   - Locked: every account lockable names.
 //   - Not locked, and a rule names it: every lockable account but the members
-//     who hold the authorization, and but those an admin let through.
+//     who hold the authorization.
 //   - Neither: none. The bot withdraws the blocks it wrote.
 //
-// The bot withdraws only blocks it wrote, so a block written by hand outlives
-// any lock and any rule. One of its blocks that an admin lifts by hand is let
-// be: for a lock until the unlock, for a rule while the rule names the printer.
+// There are no exceptions: a block the printer wants and the server does not
+// hold is written, whoever lifted it. The bot withdraws only blocks it wrote,
+// so a block written by hand outlives any lock and any rule.
 
 // PrinterBlocks are the blocks the bot wrote on one printer, and the rule
 // pinned to it.
 type PrinterBlocks struct {
 	// Name is the printer's name when the bot last saw it.
 	Name string `json:"name,omitempty"`
-	// Blocked are the accounts the bot wrote a block for, by id, with their
-	// usernames. The bot withdraws these and no others.
+	// Blocked are the accounts the bot blocks, by id, with their usernames.
+	// The bot withdraws these and no others. An account is recorded before its
+	// block is written, so a crash or a failed call leaves no block on the
+	// server that the bot does not know for its own.
 	Blocked map[string]string `json:"blocked,omitempty"`
-	// Writing are blocks about to be written. After a crash, the ones the
-	// server holds are the bot's.
-	Writing map[string]string `json:"writing,omitempty"`
 	// Rule is the printer_authorizations rule pinned to this printer. A rule
 	// that names a printer by name stays pinned to its id, so a rename on the
 	// server lifts no block.
 	Rule *PrinterRule `json:"rule,omitempty"`
-	// Excepted are accounts whose block for the rule an admin lifted by hand
-	// on the server. They keep the printer while the rule names it.
-	Excepted map[string]string `json:"excepted,omitempty"`
 	// Gone is a printer the fleet no longer lists to the bot. On beta.4 that
 	// is a printer retired, which keeps its grants, or one the module may no
 	// longer see. The bot leaves its blocks as they are until it is back.
 	Gone bool `json:"gone,omitempty"`
 }
 
-// BlockStatus is the blocks the bot wrote on one printer, for the bot command
-// and GET /status.
+// BlockStatus is the blocks the bot wrote on one printer, for the bot
+// command.
 type BlockStatus struct {
-	PrinterID string `json:"printer_id"`
-	Name      string `json:"name,omitempty"`
-	Blocked   int    `json:"blocked"`
-	// Excepted are accounts an admin let through by hand: for the lock while
-	// one holds, otherwise for the rule.
-	Excepted int  `json:"excepted,omitempty"`
-	Locked   bool `json:"locked,omitempty"`
+	PrinterID string
+	Name      string
+	Blocked   int
+	Locked    bool
 	// Authorization is the rule pinned to the printer, if any.
-	Authorization string `json:"authorization,omitempty"`
-	Gone          bool   `json:"gone,omitempty"`
+	Authorization string
+	Gone          bool
 }
 
 // PrinterLister lists the fleet. Fleet satisfies it.
@@ -73,24 +65,24 @@ type PrinterLister interface {
 }
 
 // RuleStatus is one printer_authorizations rule as the bot applies it, for
-// the bot command and GET /status.
+// the bot command.
 type RuleStatus struct {
 	// Printer and Authorization are the rule as the setting writes it.
-	Printer       string `json:"printer"`
-	Authorization string `json:"authorization"`
+	Printer       string
+	Authorization string
 	// PrinterID is the printer the rule is pinned to, and PrinterName its
 	// name then. Empty while no printer on the server matches.
-	PrinterID   string `json:"printer_id,omitempty"`
-	PrinterName string `json:"printer_name,omitempty"`
+	PrinterID   string
+	PrinterName string
 	// Holders are the members who hold the authorization, and Blocked the
 	// accounts the bot blocks on the printer.
-	Holders int `json:"holders"`
-	Blocked int `json:"blocked"`
+	Holders int
+	Blocked int
 	// Enforced is whether the bot blocks for the rule yet: once a full sweep
 	// has read every member's page for its authorization.
-	Enforced bool `json:"enforced"`
+	Enforced bool
 	// Gone is a pinned printer the fleet no longer lists to the bot.
-	Gone bool `json:"gone,omitempty"`
+	Gone bool
 }
 
 var (
@@ -139,35 +131,8 @@ func (s *AccountsService) blocksOn(printer string) map[string]string {
 // tidy drops a printer's record once it holds nothing.
 func (s *AccountsService) tidy(printer string) {
 	pb := s.st.Blocks[printer]
-	if pb != nil && len(pb.Blocked) == 0 && len(pb.Writing) == 0 && pb.Rule == nil && len(pb.Excepted) == 0 {
+	if pb != nil && len(pb.Blocked) == 0 && pb.Rule == nil {
 		delete(s.st.Blocks, printer)
-	}
-}
-
-// moveLockBlocks takes in the blocks 0.13.0 and 0.14.0 kept on each lock.
-func moveLockBlocks(st *MembersState) {
-	for printer, l := range st.Locks {
-		if len(l.Blocked) == 0 && len(l.Writing) == 0 {
-			continue
-		}
-
-		pb := st.Blocks[printer]
-		if pb == nil {
-			pb = &PrinterBlocks{Name: l.Name}
-			st.Blocks[printer] = pb
-		}
-
-		if pb.Blocked == nil {
-			pb.Blocked = map[string]string{}
-		}
-
-		if pb.Writing == nil && len(l.Writing) > 0 {
-			pb.Writing = map[string]string{}
-		}
-
-		maps.Copy(pb.Blocked, l.Blocked)
-		maps.Copy(pb.Writing, l.Writing)
-		l.Blocked, l.Writing = nil, nil
 	}
 }
 
@@ -266,7 +231,7 @@ func (s *AccountsService) bindRules(ctx context.Context) {
 			s.log.Info("printer authorization: no rule names the printer any more; the bot lifts its blocks for it",
 				"printer", pb.Name, "id", id, "authorization", pb.Rule.Authorization)
 
-			pb.Rule, pb.Excepted = nil, nil
+			pb.Rule = nil
 		}
 
 		if len(printers) == 0 {
@@ -313,7 +278,7 @@ func (s *AccountsService) readFleet(ctx context.Context) ([]Printer, error) {
 
 	switch {
 	case err != nil:
-		return nil, err //nolint:wrapcheck // the port's own error.
+		return nil, err
 	case len(printers) == 0:
 		return nil, errors.New("the fleet lists no printer")
 	}
@@ -387,13 +352,8 @@ func similar(rule string, printers []Printer) []string {
 // wanted are the accounts a printer wants blocked now, by id.
 func (s *AccountsService) wanted(pb *PrinterBlocks, l *Lock, accounts []Account) map[string]Account {
 	switch {
-	case l != nil && !l.Lifting:
-		want := s.lockable(accounts)
-		for id := range l.Allowed {
-			delete(want, id)
-		}
-
-		return want
+	case l.holds():
+		return s.lockable(accounts)
 	case pb.Rule != nil && s.enforced(pb.Rule.Authorization):
 		want := s.lockable(accounts)
 
@@ -403,31 +363,17 @@ func (s *AccountsService) wanted(pb *PrinterBlocks, l *Lock, accounts []Account)
 			}
 		}
 
-		for id := range pb.Excepted {
-			delete(want, id)
-		}
-
 		return want
 	}
 
 	return nil
 }
 
-// excepted is whether an admin let an account through on the printer, for
-// the reason it is blocked now.
-func excepted(pb *PrinterBlocks, l *Lock, id string) bool {
-	if l != nil && !l.Lifting {
-		return l.Allowed[id] != ""
-	}
-
-	return pb.Excepted[id] != ""
-}
-
 // frozen is a printer whose rule waits for the sweep to read every member's
 // page, and no lock holds it: its blocks stay as they are, neither written
 // nor lifted, so a renamed authorization or a sweep turned on opens nothing.
 func (s *AccountsService) frozen(pb *PrinterBlocks, l *Lock) bool {
-	return pb != nil && pb.Rule != nil && !s.enforced(pb.Rule.Authorization) && (l == nil || l.Lifting)
+	return pb != nil && pb.Rule != nil && !s.enforced(pb.Rule.Authorization) && !l.holds()
 }
 
 // syncPrinter brings one printer's blocks in step with its lock, its rule and
@@ -446,13 +392,13 @@ func (s *AccountsService) syncPrinter(ctx context.Context, printer string, accou
 		return nil
 	}
 
-	if !trusted && ((l != nil && !l.Lifting) || pb.Rule != nil) {
+	if !trusted && (l.holds() || pb.Rule != nil) {
 		return errUntrusted
 	}
 
 	held, err := s.cfg.Blocks.Blocked(ctx, printer)
 	if err != nil {
-		return err //nolint:wrapcheck // the port's own error.
+		return err
 	}
 
 	onServer := map[string]bool{}
@@ -460,147 +406,67 @@ func (s *AccountsService) syncPrinter(ctx context.Context, printer string, accou
 		onServer[id] = true
 	}
 
-	// Blocks a crash or a failed call cut short: the ones the server holds
-	// are the bot's.
-	for id, username := range pb.Writing {
-		if onServer[id] {
-			pb.Blocked[id] = username
-		}
-	}
-
-	pb.Writing = nil
-
 	want := s.wanted(pb, l, accounts)
-	failed := s.keepOwnBlocks(ctx, printer, pb, l, want, onServer)
 
-	if trusted {
-		if l != nil {
-			forgetGone(l.Allowed, accounts)
+	var failed error
+
+	for _, id := range slices.Sorted(maps.Keys(pb.Blocked)) {
+		if _, wanted := want[id]; wanted {
+			continue
 		}
 
-		forgetGone(pb.Excepted, accounts)
+		if onServer[id] {
+			if err := s.cfg.Blocks.Unblock(ctx, printer, id); err != nil {
+				failed = err
+
+				continue
+			}
+		}
+
+		delete(pb.Blocked, id)
 	}
 
 	var write []Account
 
+	again := 0 // blocks the bot wrote before, and the server lost or an admin lifted
+
 	for _, id := range slices.Sorted(maps.Keys(want)) {
-		if !onServer[id] && pb.Blocked[id] == "" && !excepted(pb, l, id) {
+		ours := pb.Blocked[id] != ""
+
+		switch {
+		case !onServer[id]:
 			write = append(write, want[id])
+
+			if ours {
+				again++
+			}
+		case !ours:
+			continue // written by hand: not the bot's to withdraw
 		}
+
+		pb.Blocked[id] = want[id].Username // a username may change
 	}
 
 	if len(write) == 0 {
 		return failed
 	}
 
-	pb.Writing = map[string]string{}
-	for _, a := range write {
-		pb.Writing[a.ID] = a.Username
+	if again > 0 {
+		s.log.Info("blocks: some blocks the bot wrote were gone from the server; writing them again",
+			"printer", pb.Name, "blocks", again)
 	}
 
-	s.save()
+	s.save() // the record first
 
 	for _, a := range write {
-		if ctx.Err() != nil {
-			break // out of time: the rest stay under writing, for the next look
-		}
-
 		wrote, err := s.cfg.Blocks.Block(ctx, printer, a)
-		if err != nil {
-			// It may have reached the server all the same: kept under
-			// writing, the next look takes it in if the server holds it.
-			failed = err
-
-			continue
-		}
-
-		delete(pb.Writing, a.ID)
-
-		if wrote {
-			pb.Blocked[a.ID] = a.Username
-		}
-	}
-
-	if len(pb.Writing) == 0 {
-		pb.Writing = nil
-	}
-
-	if ctx.Err() != nil && failed == nil {
-		failed = ctx.Err()
-	}
-
-	return failed
-}
-
-// forgetGone drops the accounts no longer on the server.
-func forgetGone(ids map[string]string, accounts []Account) {
-	for id := range ids {
-		if find(accounts, id) == nil {
-			delete(ids, id)
-		}
-	}
-}
-
-// keepOwnBlocks goes through the blocks the bot wrote on a printer: it
-// withdraws the ones no longer wanted, and takes in the ones an admin lifted
-// by hand. A wanted block that is gone is a lift by hand only when some of the
-// bot's blocks are still there: all gone at once is a server that lost them,
-// such as one restored from a backup, and they are written again.
-func (s *AccountsService) keepOwnBlocks(
-	ctx context.Context, printer string, pb *PrinterBlocks, l *Lock, want map[string]Account, onServer map[string]bool,
-) error {
-	lost := len(want) > 0 && len(pb.Blocked) > 1 && !slices.ContainsFunc(slices.Collect(maps.Keys(pb.Blocked)),
-		func(id string) bool { return onServer[id] })
-	locked := l != nil && !l.Lifting
-
-	var failed error
-
-	for _, id := range slices.Sorted(maps.Keys(pb.Blocked)) {
-		a, wanted := want[id]
 
 		switch {
-		case wanted && onServer[id]:
-			pb.Blocked[id] = a.Username // a username may change
-		case wanted && lost:
-			delete(pb.Blocked, id) // written again
-		case wanted && locked:
-			s.log.Info("lock: an admin lifted a block on the server by hand; the account keeps the printer until it is unlocked",
-				"printer", l.Name, "account", pb.Blocked[id])
-
-			if l.Allowed == nil {
-				l.Allowed = map[string]string{}
-			}
-
-			l.Allowed[id] = pb.Blocked[id]
-			delete(pb.Blocked, id)
-		case wanted:
-			s.log.Info("printer authorization: an admin lifted a block on the server by hand; the account keeps the printer while the rule names it",
-				"printer", pb.Name, "account", pb.Blocked[id])
-
-			if pb.Excepted == nil {
-				pb.Excepted = map[string]string{}
-			}
-
-			pb.Excepted[id] = pb.Blocked[id]
-			delete(pb.Blocked, id)
-		case !onServer[id]:
-			delete(pb.Blocked, id) // gone already
-		case ctx.Err() != nil:
-			failed = ctx.Err() // out of time: the next look withdraws it
-		default:
-			if err := s.cfg.Blocks.Unblock(ctx, printer, id); err != nil {
-				failed = err
-
-				continue
-			}
-
-			delete(pb.Blocked, id)
+		case err != nil:
+			failed = err // it may have reached the server all the same, so it stays recorded
+		case !wrote:
+			delete(pb.Blocked, a.ID) // written by hand since the bot looked
 		}
-	}
-
-	if lost {
-		s.log.Warn("blocks: every block the bot wrote on the printer is gone from the server; writing them again",
-			"printer", pb.Name)
 	}
 
 	return failed
@@ -772,9 +638,40 @@ func (s *AccountsService) ownBlocks() map[string]map[string]bool {
 	return out
 }
 
-// publishRules copies what the rules and the blocks are for NeedsOf, Rules and
-// Blocks. It runs at every save, with the writer's lock held.
-func (s *AccountsService) publishRules() {
+// published is what the service shows without its writer's lock, which is held
+// across calls to the server. Every save replaces it and nothing writes to it,
+// so a status answer, the menu and a post wait for nobody.
+type published struct {
+	locks    map[string]Lock
+	needs    map[string]string // the authorization each printer needs, while the bot blocks for it
+	rules    []RuleStatus
+	blocks   []BlockStatus
+	admins   map[string]AdminLink // by chat user
+	people   map[string]Person    // by account id
+	sweep    *SweepResult         // the last pass
+	lastFull time.Time            // when the last full pass began
+}
+
+// publish replaces what the service shows, with the writer's lock held.
+func (s *AccountsService) publish() {
+	locks := make(map[string]Lock, len(s.st.Locks))
+	for id, l := range s.st.Locks {
+		locks[id] = *l
+	}
+
+	admins, people := map[string]AdminLink{}, map[string]Person{}
+
+	for slack, link := range s.st.Admins {
+		admins[slack] = *link
+		people[strings.TrimPrefix(link.Subject, "user:")] = Person{Chat: slack, Name: link.Username}
+	}
+
+	for _, rec := range s.st.Members { // after the admins: a member's own record wins
+		if rec.Slack != "" {
+			people[rec.AccountID] = Person{Chat: rec.Slack, Name: rec.Username}
+		}
+	}
+
 	pinned := map[string]string{}
 	needs := map[string]string{}
 
@@ -790,7 +687,7 @@ func (s *AccountsService) publishRules() {
 		}
 	}
 
-	view := make([]RuleStatus, 0, len(s.cfg.PrinterRules))
+	rules := make([]RuleStatus, 0, len(s.cfg.PrinterRules))
 
 	for _, r := range s.cfg.PrinterRules {
 		st := RuleStatus{Printer: r.Printer, Authorization: r.Authorization, Enforced: s.enforced(r.Authorization)}
@@ -806,7 +703,7 @@ func (s *AccountsService) publishRules() {
 			st.PrinterID, st.PrinterName, st.Blocked, st.Gone = id, pb.Name, len(pb.Blocked), pb.Gone
 		}
 
-		view = append(view, st)
+		rules = append(rules, st)
 	}
 
 	blocks := make([]BlockStatus, 0, len(s.st.Blocks))
@@ -814,9 +711,9 @@ func (s *AccountsService) publishRules() {
 	for _, id := range s.keptPrinters() {
 		pb, l := s.st.Blocks[id], s.st.Locks[id]
 
-		st := BlockStatus{PrinterID: id, Locked: l != nil && !l.Lifting}
+		st := BlockStatus{PrinterID: id, Locked: l.holds()}
 		if l != nil {
-			st.Name, st.Excepted = l.Name, len(l.Allowed)
+			st.Name = l.Name
 		}
 
 		if pb != nil {
@@ -829,47 +726,28 @@ func (s *AccountsService) publishRules() {
 			if pb.Rule != nil {
 				st.Authorization = pb.Rule.Authorization
 			}
-
-			if !st.Locked {
-				st.Excepted = len(pb.Excepted)
-			}
 		}
 
-		if st.Blocked > 0 || st.Excepted > 0 || st.Locked {
+		if st.Blocked > 0 || st.Locked {
 			blocks = append(blocks, st)
 		}
 	}
 
-	s.pending.Lock()
-	s.needs, s.rules, s.blocks = needs, view, blocks
-	s.pending.Unlock()
+	s.view.Store(&published{
+		locks: locks, needs: needs, rules: rules, blocks: blocks, admins: admins, people: people,
+		sweep: s.st.Sweep.Result, lastFull: s.st.Sweep.Last,
+	})
 }
 
-// Blocks are the blocks the bot wrote, per printer, as a copy.
-func (s *AccountsService) Blocks() []BlockStatus {
-	s.pending.Lock()
-	defer s.pending.Unlock()
-
-	return slices.Clone(s.blocks)
-}
+// Blocks are the blocks the bot wrote, per printer.
+func (s *AccountsService) Blocks() []BlockStatus { return s.view.Load().blocks }
 
 // NeedsOf is the authorization a printer needs beyond an account's, while the
 // bot blocks for it, or empty.
-func (s *AccountsService) NeedsOf(printer string) string {
-	s.pending.Lock()
-	defer s.pending.Unlock()
+func (s *AccountsService) NeedsOf(printer string) string { return s.view.Load().needs[printer] }
 
-	return s.needs[printer]
-}
-
-// Rules are the printer_authorizations rules as the bot applies them, as a
-// copy.
-func (s *AccountsService) Rules() []RuleStatus {
-	s.pending.Lock()
-	defer s.pending.Unlock()
-
-	return slices.Clone(s.rules)
-}
+// Rules are the printer_authorizations rules as the bot applies them.
+func (s *AccountsService) Rules() []RuleStatus { return s.view.Load().rules }
 
 // ruledPrinters are the names of the printers the bot blocks for an
 // authorization, sorted, with the writer's lock held.

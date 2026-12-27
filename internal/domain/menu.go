@@ -37,7 +37,7 @@ const adminTimeout = 1500 * time.Millisecond
 // menu opens the menu, and answers help when no window can be opened.
 func (b *Bot) menu(ctx context.Context, r Request, ui UI) Message {
 	check, cancel := context.WithTimeout(ctx, adminTimeout)
-	admin := b.cfg.Accounts != nil && b.cfg.Accounts.IsAdmin(check, r.User)
+	admin := b.isAdmin(check, r.User)
 
 	cancel()
 
@@ -83,10 +83,12 @@ func (b *Bot) menuWindow(channel string, admin, admins bool) Modal {
 	}
 
 	return Modal{
-		Title: menuTitle, Lines: lines,
+		Message: Message{
+			Title: menuTitle, Lines: lines,
+			Footer: "You can also type " + SlashCommand + " and a command. " + SlashCommand + " help lists them.",
+		},
 		Inputs:   []Input{{ID: "command", Label: "Command", Choices: choices, One: true}},
 		Callback: menuPick, Submit: "Next", Meta: channel,
-		Footer: "You can also type " + SlashCommand + " and a command. " + SlashCommand + " help lists them.",
 	}
 }
 
@@ -136,10 +138,10 @@ func asksWindow(c Command, channel string) Modal {
 		}
 	}
 
-	return Modal{
-		Title: menuTitle, Lines: []string{c.Summary},
-		Inputs: inputs, Callback: menuRun, Submit: "Run", Meta: channel + "\n" + c.Name,
-	}
+	m := window(menuTitle, c.Summary)
+	m.Inputs, m.Callback, m.Submit, m.Meta = inputs, menuRun, "Run", channel+"\n"+c.Name
+
+	return m
 }
 
 // menuRan answers the page of a command's words: the command, run with them.
@@ -207,13 +209,13 @@ func (w inWindow) Respond(ctx context.Context, m Message) error {
 		return nil
 	}
 
-	return w.ui.Respond(ctx, m) //nolint:wrapcheck // the UI's own error
+	return w.ui.Respond(ctx, m)
 }
 
 // OpenModal shows the command's window in this one.
 func (w inWindow) OpenModal(ctx context.Context, m Modal) (string, error) {
 	if err := w.ui.UpdateModal(ctx, w.id, m); err != nil {
-		return "", err //nolint:wrapcheck // the UI's own error
+		return "", err
 	}
 
 	return w.id, nil
@@ -221,26 +223,22 @@ func (w inWindow) OpenModal(ctx context.Context, m Modal) (string, error) {
 
 // UpdateModal replaces a window.
 func (w inWindow) UpdateModal(ctx context.Context, id string, m Modal) error {
-	return w.ui.UpdateModal(ctx, id, m) //nolint:wrapcheck // the UI's own error
+	return w.ui.UpdateModal(ctx, id, m)
 }
 
 // DM sends the person a direct message.
 func (w inWindow) DM(ctx context.Context, m Message) error {
-	return w.ui.DM(ctx, m) //nolint:wrapcheck // the UI's own error
+	return w.ui.DM(ctx, m)
 }
 
 // modalOf is a message drawn as a window. Its buttons stay buttons: a click
 // in the window answers in the window.
 func modalOf(m Message) Modal {
-	title := m.Title
-	if title == "" {
-		title = menuTitle
+	if m.Title == "" {
+		m.Title = menuTitle
 	}
 
-	return Modal{
-		Title: title, Lines: m.Lines, Fields: m.Fields, Cards: m.Cards, Link: m.Link,
-		Buttons: m.Buttons, Groups: m.Groups, Footer: m.Footer,
-	}
+	return Modal{Message: m}
 }
 
 // empty is a message with nothing to show.

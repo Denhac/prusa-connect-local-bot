@@ -223,13 +223,19 @@ func newWorld(t *testing.T) *world {
 		AccountURL: "https://printserver.example/settings/account",
 		Save:       func(st MembersState) error { w.saved = st; w.saves++; return nil },
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Sweep:      DefaultSweepConfig(),
+		Sweep:      SweepConfig{Interval: 24 * time.Hour, MaxChanges: 5, DeleteAfter: 90 * 24 * time.Hour},
 	}, MembersState{})
 
 	return w
 }
 
-func fieldOf(m Modal, label string) string {
+// click is a person's click on the button a command answered with.
+func (w *world) click(user string, asked Message, ui UI) {
+	b := asked.Buttons[0]
+	w.bot().Interact(context.Background(), Interaction{User: user, Action: b.Action, Value: b.Value}, ui)
+}
+
+func fieldOf(m Message, label string) string {
 	for _, f := range m.Fields {
 		if f.Label == label {
 			return f.Value
@@ -595,7 +601,7 @@ func TestSuspension(t *testing.T) {
 		t.Fatalf("suspend asked %+v", ask)
 	}
 
-	w.svc.SuspendConfirm(context.Background(), Interaction{User: "UADMIN", Action: "suspend-confirm", Value: ask.Buttons[0].Value}, &fakeUI{})
+	w.click("UADMIN", ask, &fakeUI{})
 
 	if w.accounts.get(id).Role != RoleViewer || w.saved.Suspensions["ABCD"].Reason != "safety issue" {
 		t.Fatalf("after suspend: %s, %+v", w.accounts.get(id).Role, w.saved.Suspensions["ABCD"])
@@ -614,7 +620,7 @@ func TestSuspension(t *testing.T) {
 	}
 
 	lift := w.svc.Unsuspend(context.Background(), Request{User: "UADMIN"}, []string{"ABCD"})
-	w.svc.UnsuspendConfirm(context.Background(), Interaction{User: "UADMIN", Action: "unsuspend-confirm", Value: lift.Buttons[0].Value}, &fakeUI{})
+	w.click("UADMIN", lift, &fakeUI{})
 
 	if w.accounts.get(id).Role != RoleOperator || w.saved.Suspensions["ABCD"] != nil {
 		t.Errorf("after unsuspend: %s, %+v", w.accounts.get(id).Role, w.saved.Suspensions)
@@ -629,7 +635,7 @@ func TestConfirmationsAreTheirAdmins(t *testing.T) {
 	ask := w.svc.Suspend(context.Background(), Request{User: "UADMIN"}, []string{"example.user"})
 
 	ui := &fakeUI{}
-	w.svc.SuspendConfirm(context.Background(), Interaction{User: "U1", Action: "suspend-confirm", Value: ask.Buttons[0].Value}, ui)
+	w.click("U1", ask, ui)
 
 	if w.saved.Suspensions["ABCD"] != nil {
 		t.Error("someone else's click suspended a member")
@@ -643,7 +649,7 @@ func TestLookup(t *testing.T) {
 
 	for _, who := range []string{"<@U1|example>", "example.user", "abcd"} {
 		got := w.svc.Lookup(context.Background(), Request{User: "UADMIN"}, []string{who})
-		if fieldOf(Modal{Fields: got.Fields}, "Member code") != "ABCD" || !strings.Contains(fieldOf(Modal{Fields: got.Fields}, "Slack user"), "example (U1)") {
+		if fieldOf(got, "Member code") != "ABCD" || !strings.Contains(fieldOf(got, "Slack user"), "example (U1)") {
 			t.Errorf("lookup %s answered %+v", who, got)
 		}
 	}
