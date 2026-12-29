@@ -85,7 +85,8 @@ line says what to do, then what must happen.
       post says "Uploaded by" and mentions them. A file from a USB stick names nobody.
 - [ ] The same with a file sent from PrusaSlicer.
 - [ ] Print one file, then another. Each start post names its own file. A second print
-      of the same file in a row is posted about 8 seconds after it starts.
+      of the same file in a row is posted about 8 seconds after it starts, or up to a
+      minute when the web app was used to print another file just before.
 - [ ] Press Print in the web app on a file somebody else sent, back out, and start it
       from the screen. The post says "Print requested by" and mentions the one who
       pressed Print.

@@ -34,8 +34,10 @@ const (
 	whoTimeout = 5 * time.Second
 	// settleFor is how long a print that starts under the name of the one
 	// before it is watched for another name, and settleEvery how often it is
-	// looked at. See settleFile.
+	// looked at. settleAsked is how long when the printer was just told to
+	// print another file. See settleFile.
 	settleFor   = 8 * time.Second
+	settleAsked = time.Minute
 	settleEvery = time.Second
 )
 
@@ -60,8 +62,8 @@ type notifyLoop struct {
 	// following is that the trail has seen a first batch. Only the event
 	// reader uses it.
 	following bool
-	// settleFor and settleEvery are the constants, shorter in a test.
-	settleFor, settleEvery time.Duration
+	// These are the constants of the same names, shorter in a test.
+	settleFor, settleAsked, settleEvery time.Duration
 
 	in     chan []domain.Event
 	resync atomic.Bool
@@ -88,7 +90,7 @@ func newNotifyLoop(
 		fleet:   fleet, events: events, chat: chat, stills: stills,
 		channel: channel, version: version, now: now,
 		in:        make(chan []domain.Event, inQueue),
-		settleFor: settleFor, settleEvery: settleEvery,
+		settleFor: settleFor, settleAsked: settleAsked, settleEvery: settleEvery,
 	}
 }
 
@@ -249,7 +251,7 @@ func (l *notifyLoop) apply(ctx context.Context, batch []domain.Event) {
 		if ev.Kind == domain.EventJobStarted {
 			var sure bool
 
-			ev.Job, sure = l.settleFile(ctx, ev.Device, ev.Job)
+			ev.Job, sure = l.settleFile(ctx, ev.Device, ev.Job, ev.Known)
 			ev.Job.By, ev.Job.Credit = l.who(ctx, ev.Known, ev.Job, sure)
 		}
 
@@ -269,7 +271,11 @@ func (l *notifyLoop) apply(ctx context.Context, batch []domain.Event) {
 // does the server has the new print under the file of the one before
 // (docs/design.md, "Which file a print is of"). So a print under the same file
 // as the one before is watched for a while, and is a reprint if that stays.
-func (l *notifyLoop) settleFile(ctx context.Context, device string, job domain.Job) (domain.Job, bool) {
+//
+// A printer answers one instruction at a time, and the server asks it for the
+// file's name in the same queue. So a print that follows an instruction to
+// print another file is watched for longer: its name waits for that answer.
+func (l *notifyLoop) settleFile(ctx context.Context, device string, job domain.Job, known *domain.Known) (domain.Job, bool) {
 	read := func() (current, last *domain.Job, err error) {
 		ctx, cancel := context.WithTimeout(ctx, whoTimeout)
 		defer cancel()
@@ -300,7 +306,12 @@ func (l *notifyLoop) settleFile(ctx context.Context, device string, job domain.J
 			return job, true
 		}
 
-		if waited >= l.settleFor {
+		limit := l.settleFor
+		if known.AskedForAnother(job) {
+			limit = l.settleAsked
+		}
+
+		if waited >= limit {
 			return job, job.File != ""
 		}
 

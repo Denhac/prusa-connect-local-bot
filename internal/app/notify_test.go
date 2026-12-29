@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -227,7 +228,7 @@ func TestTheLoopSparesTheCard(t *testing.T) {
 }
 
 // server is the parts of the server that say who did what: c1 was sent by
-// account m1, any other instruction is a failure, and running is the files on
+// account m1, refused too, any other instruction is a failure, and running is the files on
 // their way. It is also a fleet of one printer, whose print on the bed and the
 // one before it a test sets.
 type server struct {
@@ -242,8 +243,11 @@ type server struct {
 type bed struct{ current, last *domain.Job }
 
 func (s *server) Instruction(_ context.Context, command string) (domain.Instruction, error) {
-	if command == "c1" {
+	switch command {
+	case "c1":
 		return domain.Instruction{Account: "m1", Requested: at}, nil
+	case "refused":
+		return domain.Instruction{Account: "m1", Requested: at, Refused: true}, nil
 	}
 
 	return domain.Instruction{}, errors.New("the server answered 500")
@@ -293,7 +297,7 @@ func (s *server) follows(t *testing.T, dir string, chat domain.Chat) *notifyLoop
 	t.Helper()
 
 	l := loopOver(t, dir, s, chat)
-	l.settleFor, l.settleEvery = 40*time.Millisecond, 10*time.Millisecond
+	l.settleFor, l.settleAsked, l.settleEvery = 40*time.Millisecond, 200*time.Millisecond, 10*time.Millisecond
 	l.trail = domain.NewTrail(domain.TrailConfig{
 		Senders: s, Transfers: s, People: domain.People{Accounts: s},
 		Now: func() time.Time { return at }, Log: slog.New(slog.DiscardHandler),
@@ -474,6 +478,51 @@ func TestTheLoopWaitsForTheFile(t *testing.T) {
 			l.receive(ctx, []domain.Event{event(domain.EventJobStarted, jobOf("j2", "old.bgcode", tc.command))}, false)
 			drain(ctx, l)
 			mustContain(t, chat.String(), "post C0BOTS: ▶ MK4S-1 "+tc.want)
+		})
+	}
+}
+
+// TestTheLoopWaitsLongerForAFileJustAskedFor is what an MK4S did on
+// 2026-12-28: it was told to print a file, started it 17 seconds later, called
+// the instruction refused, and named the file 13 seconds after the start. The
+// post named the file of the print before.
+func TestTheLoopWaitsLongerForAFileJustAskedFor(t *testing.T) {
+	ctx := context.Background()
+	before := ended(jobOf("j1", "old.bgcode", ""), domain.OutcomeFinished)
+	early, right := jobOf("j2", "old.bgcode", ""), jobOf("j2", "new.bgcode", "")
+
+	late := slices.Repeat([]bed{{&early, &before}}, 8) // longer than settleFor, within settleAsked
+
+	for name, tc := range map[string]struct {
+		asked string
+		beds  []bed
+		want  string
+		reads int
+	}{
+		"its file comes late":             {"new.bgcode", append(late, bed{&right, &before}), "started new.bgcode [Uploaded by example]", 9},
+		"the file before, after all":      {"new.bgcode", late, "started old.bgcode", 21},
+		"a reprint that was asked for":    {"old.bgcode", late, "started old.bgcode", 5},
+		"a print nobody asked for by web": {"", late, "started old.bgcode", 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chat := &chatLog{}
+			srv := &server{}
+			l := srv.follows(t, t.TempDir(), chat)
+			l.rebuild(ctx)
+			upload(ctx, l, srv, "t1", "new.bgcode", "m1")
+			srv.bed(tc.beds...)
+
+			if tc.asked != "" {
+				l.receive(ctx, []domain.Event{event(domain.EventPrintAsked, jobOf("", tc.asked, "refused"))}, false)
+			}
+
+			l.receive(ctx, []domain.Event{event(domain.EventJobStarted, early)}, false)
+			drain(ctx, l)
+			mustContain(t, chat.String(), "post C0BOTS: ▶ MK4S-1 "+tc.want)
+
+			if srv.reads != tc.reads {
+				t.Errorf("read the prints %d times, want %d", srv.reads, tc.reads)
+			}
 		})
 	}
 }

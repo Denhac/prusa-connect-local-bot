@@ -4,6 +4,14 @@ Newest first. Each heading is a version in `module.yaml`. A change to what the
 module ships raises that version, so the server's Extensions page offers it as an
 update.
 
+## 0.19.4 - 2026-12-28
+
+- **A start post no longer carries the file of the print before when the printer is slow to
+  name its own.** The server shows a new print under the last file until the printer says
+  which one it is. The bot waited 8 seconds for that, and an MK4S took 13, so the post named
+  the file somebody else had printed, and tagged nobody. The bot now waits up to a minute
+  when the printer was just told to print another file.
+
 ## 0.19.3 - 2026-12-26
 
 - **The post about a printer that needs a person says what it needs.** Prusa's printers

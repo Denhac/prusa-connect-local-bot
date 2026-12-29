@@ -471,3 +471,35 @@ func TestPlaceOf(t *testing.T) {
 		}
 	}
 }
+
+func TestAskedForAnother(t *testing.T) {
+	const other = "usb/other.bgcode"
+
+	now := Job{Folder: "usb", File: "part.bgcode", Started: start.Add(time.Hour)}
+
+	for name, c := range map[string]struct {
+		files []string
+		ago   time.Duration
+		want  bool
+	}{
+		"nothing asked":              {nil, 0, false},
+		"another file":               {[]string{other}, 17 * time.Second, true},
+		"this file":                  {[]string{"usb/part.bgcode"}, 17 * time.Second, false},
+		"another file, then this":    {[]string{other, "usb/part.bgcode"}, 17 * time.Second, false},
+		"another file, long before":  {[]string{other}, startWithin + time.Second, false},
+		"a short name may be either": {[]string{"usb/OTHER~1.BGC"}, 17 * time.Second, false},
+	} {
+		k := &Known{}
+		for _, f := range c.files {
+			k.asked = append(k.asked, asked{at: now.Started.Add(-c.ago), place: PlaceOf(f)})
+		}
+
+		if got := k.AskedForAnother(now); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+
+	if (*Known)(nil).AskedForAnother(now) {
+		t.Error("with no trail, another file was asked for")
+	}
+}

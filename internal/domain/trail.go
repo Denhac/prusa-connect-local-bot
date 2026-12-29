@@ -336,6 +336,18 @@ func (k *Known) doubt(job Job) string {
 	return ""
 }
 
+// AskedForAnother reports whether the last thing the printer was told to print,
+// shortly before the job started, is surely another file than the job's.
+func (k *Known) AskedForAnother(job Job) bool {
+	if k == nil || len(k.asked) == 0 {
+		return false
+	}
+
+	last := k.asked[len(k.asked)-1]
+
+	return job.Started.Sub(last.at) <= startWithin && last.place.differs(job.Place())
+}
+
 // requests is the instructions to print the file that no print has answered,
 // newest first.
 func (k *Known) requests(place Place) []string {

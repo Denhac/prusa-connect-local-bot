@@ -351,6 +351,14 @@ reprint if that does not change, so the post of a reprint comes 8 seconds late. 
 file cannot be read, the post goes out and only the server's instruction can name
 anybody.
 
+**It waits up to a minute when the printer was just told to print another file.** The
+server asks for the file's name (`SEND_JOB_INFO`) in the queue that holds the start
+instruction, and a printer answers one at a time. On 2026-12-28 an MK4S started the print
+17 s after it was told to, and answered the instruction 13 s after that, with "Can't print
+now" although it was printing. The name came then, and the post had gone out with the
+file before. Of 43 starts in three days, this was the only one the 8 seconds missed. The
+loop posts nothing else while it waits, which is why it does not always wait that long.
+
 ### Who sent a file
 
 The case: a member sends a file and prints it, the printer asks about the filament, they
